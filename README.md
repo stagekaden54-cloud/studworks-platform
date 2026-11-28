@@ -106,3 +106,35 @@
 * **Best-in-Class Parent Portal (`/parent`):**
   * Neutral birthdate gate at sign-up; under-13 accounts require parent email verification + **4-digit Parent PIN**.
   * Single-page parent controls for **Chat Mode**, **Game Maturity Rating**, **Monthly Spending Cap**, **Daily Playtime Limit**, and one-click account deletion.
+9
+## 5. Five-Layer Privacy-First Anti-Cheat & Security Architecture
+
+> **Core Security Policy:** Studworks never claims to be "100% cheat-proof." Instead, our goal is to make cheating technically difficult, neutralize unfair advantages at the server level, protect legitimate players with fair appeals, and **never use anti-cheat as an excuse to spy on players' personal files or compromise privacy**.
+
+### Layer 1 — Server Authority (Movement, Physics & Hit Validation)
+* **100% Server-Authoritative R6 Physics:** Clients send only raw inputs (`Move`, `Jump`, `LookYaw`, `LookPitch`) over encrypted UDP/QUIC (`quinn` / `renet`). Dedicated Linux Rust servers calculate movement and physics—preventing fly hacks, noclip, and speed hacks.
+* **Server-Side Raycasts & Hitboxes:** Weapon raycasts and melee `HitboxService` checks run strictly from the shooter's server-verified position and camera angle (with 250ms lag compensation), neutralizing Silent Aim.
+
+### Layer 2 — Information Protection (Server-Side Interest Management / Anti-ESP)
+* **Principle of Minimum Disclosure:** The server never sends positional data a player does not legitimately need.
+* **Spatial Grid + Line-of-Sight Culling:** Maps are partitioned into a fast 3D spatial grid in Rust. Hidden or distant opponents behind solid walls are withheld from network replication (with smart corner-peek buffers so legitimate players never see opponents pop in late).
+* **Gameplay-Aware Exceptions & Leak Prevention:** Explicitly accounts for legitimate game mechanics (radar abilities, footsteps/audio cues, spectator cameras) while stripping hidden player coordinates from secondary replicated objects, particle emitters, and metadata. *(Note: Reduces cross-wall ESP dramatically, though visible on-screen entities remain readable by the local renderer.)*
+
+### Layer 3 — Calibrated Behavioral Detection (Decoupled From Instant Bans)
+* **Multi-Session Statistical Scoring:** Evaluates aiming smoothness, snap consistency, and click-interval entropy over **hundreds of observations across multiple matches**—never banning off a single lucky shot.
+* **Context-Normalized Calibration:** Separate statistical baselines account for **input device** (mouse/keyboard vs. controller aim assist vs. mobile touch), **sensitivity settings**, **network latency/jitter**, and high-skill player patterns.
+* **Detection ≠ Automatic Ban:** High suspicion scores trigger **increased server telemetry monitoring and human/Mythos-assisted review** rather than instant permanent bans.
+
+### Layer 4 — Client Integrity & Binary Hardening
+* **Compiler-Free Client Luau VM:** Luau text-to-bytecode compilation exists *only* on backend servers and inside Studworks Studio. Client builds strip the compiler completely and use encrypted bytecode with per-update shuffled opcodes.
+* **Platform Hardware Attestation:** **Apple App Attest** (iOS) and **Google Play Integrity API** (Android) block modified `.ipa`/`.apk` clients and unverified emulators.
+* **OS & Binary Hardening:** Windows `SetProcessMitigationPolicy` (`MicrosoftSignedOnly` + `ProhibitDynamicCode`), Rust release hardening (`strip = "symbols"`, `lto = "fat"`, `panic = "abort"`, `obfstr` compile-time string encryption), anti-debugging checks, and runtime **BLAKE3** `.text` memory-hash challenge-response checks.
+
+### Layer 5 — Graduated Enforcement, Appeals & Telemetry Privacy
+* **Proportionate Enforcement Ladder:**
+  * *Lag / Physics Desyncs:* Silent server rubberbanding (zero punishment).
+  * *1st Confirmed Behavioral Offense:* Instant server kick + temporary account suspension (e.g., 3 days) with clear explanation.
+  * *Repeat Offenses:* Escalating suspensions (14 days → Permanent account termination) + delayed ban waves (12–48h) for memory/injector detections.
+  * *Hardware / Device Bans:* Reserved **strictly for confirmed ban evasion** or commercial cheat distribution—never automatic on first offenses, and always reversible to protect shared family PCs or resold devices.
+* **Transparent Ban Appeals:** Every suspended or banned account gets a clear, accessible appeal review process on `studworks.com`.
+* **Strict Anti-Cheat Telemetry Privacy:** User-space checks inspect *only* the Studworks game process—never personal files, browser history, or background apps. Security logs collect minimal gameplay telemetry, enforce strict retention deletion windows, restrict internal access, and are documented transparently in the Privacy Policy.
