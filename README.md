@@ -198,3 +198,19 @@
   * **GPU:** NVIDIA RTX 4060 Ti / RTX 5060 or AMD RX 7700 XT / 9060 XT
   * **Storage:** 1 TB or 2 TB PCIe Gen4 NVMe SSD
   * **OS:** Dual-Boot **Windows 11 + Linux** (or Windows 11 + WSL2 Ubuntu) to test both `.exe` and Flathub builds natively.
+### 11. Studs Purchase & Multi-Platform Checkout Flow
+* **Universal Cross-Platform Wallet:** Every Studs purchase—regardless of whether it was bought on PC, Web, Mac, Linux, iOS, Android, PS5, or Xbox Series X/S—credits the same unified `wallets.purchased_studs` ledger in PostgreSQL so balances sync across all devices immediately.
+* **Website Checkout (`://studworks.com` via Paddle):**
+  * **Supported Payment Methods:** Credit/Debit Cards, Apple Pay, Google Pay, PayPal, and regional payment methods via **Paddle** (Merchant of Record — handles all global VAT and U.S. sales tax automatically).
+  * **Under-13 Protection:** Before opening Paddle checkout on an under-13 account, the Rust backend verifies the transaction against the parent's **Monthly Spending Cap** and requires the **4-digit Parent PIN**.
+  * **Instant Webhook Delivery:** On `transaction.completed`, Paddle sends an `HMAC-SHA256` signed webhook to `POST /api/webhooks/paddle`, verified and deduplicated via `processed_transactions` in PostgreSQL before crediting Studs in real time.
+* **Recommended Launch Studs Pricing Tiers (With +20% Web Bonus):**
+  * **\$4.99 Tier:** `400 Studs` (Mobile/Console) | **`480 Studs`** on Web *(400 + 80 Bonus)*
+  * **\$9.99 Tier:** `800 Studs` (Mobile/Console) | **`960 Studs`** on Web *(800 + 160 Bonus)*
+  * **\$19.99 Tier:** `1,700 Studs` (Mobile/Console) | **`2,040 Studs`** on Web *(1,700 + 340 Bonus)*
+  * **\$49.99 Tier:** `4,500 Studs` (Mobile/Console) | **`5,400 Studs`** on Web *(4,500 + 900 Bonus)*
+  * **\$99.99 Tier:** `10,000 Studs` (Mobile/Console) | **`12,000 Studs`** on Web *(10,000 + 2,000 Bonus)*
+* **Mobile & Console Storefront Compliance:**
+  * **iOS (`StoreKit 2`), Android (`Google Play Billing`), Xbox Store, and PlayStation Store** use native platform IAP dialogs and server-side receipt verification.
+  * Mobile and console clients display standard Studs packs only (never referencing the +20% web bonus or external website checkout links inside native apps) to maintain 100% Apple, Google, Microsoft, and Sony store compliance.
+* **Digital Gift Codes (Post-Launch Expansion):** Once established, sell digital **Studworks Gift Codes** directly on `studworks.com` via Paddle (emailing a single-use redeemable code stored hashed in PostgreSQL) without needing physical retail card manufacturing.
