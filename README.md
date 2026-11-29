@@ -138,3 +138,63 @@
   * *Hardware / Device Bans:* Reserved **strictly for confirmed ban evasion** or commercial cheat distribution—never automatic on first offenses, and always reversible to protect shared family PCs or resold devices.
 * **Transparent Ban Appeals:** Every suspended or banned account gets a clear, accessible appeal review process on `studworks.com`.
 * **Strict Anti-Cheat Telemetry Privacy:** User-space checks inspect *only* the Studworks game process—never personal files, browser history, or background apps. Security logs collect minimal gameplay telemetry, enforce strict retention deletion windows, restrict internal access, and are documented transparently in the Privacy Policy.
+---
+
+## 10. Blueprint Addendum — Latest Refinements & System Specs
+
+### A. Clean-Room 6-Part Blocky Avatar (`R6 Classic`)
+* **Mesh Proportions (100% Original Clean-Room Geometry):**
+  * **Torso:** `2.0 × 2.0 × 1.0` studs with subtle micro-beveled edges and stud-socket details.
+  * **Head:** `1.2 × 1.2 × 1.2` studs clean beveled block/cylinder sculpted fresh in Blender (zero copied vertex meshes).
+  * **Left & Right Arms:** `1.0 × 2.0 × 1.0` studs each, pivoting cleanly at the top shoulder socket.
+  * **Left & Right Legs:** `1.0 × 2.0 × 1.0` studs each, matching classic snappy walk/jump animation cycles.
+* **Customization & Hitboxes:**
+  * Independent 6-part body color picker (classic 64-color swatch grid), original **Studworks UV Shirt & Pants PNG Templates**, and 100% original vector faces and low-poly accessories.
+  * Each character stays under **300–600 triangles** for locked 60–120 FPS in 100-player servers and aligns 1-to-1 with Rust `HitboxService` bounding boxes.
+
+### B. Configurable Server Player Limits (`15` to `100` Players)
+* **Creator Setting (`/develop` & Studio):** Creators set `games.max_players` anywhere from **`15` to `100` players per server**, choosing between **Fill Servers First** (packs rooms to ~90% for lively action) or **Low-Ping / Friends Priority**.
+* **100-Player Performance Scaling:** Combines Godot 4 GPU instancing with adaptive network replication (60Hz updates for nearby visible players, 15Hz for distant visible players, and zero updates for players hidden behind walls).
+
+### C. In-Game Top-Left HUD & `"S"` System Menu (`CoreGui.tscn`)
+* **Top-Left Dock (`CanvasLayer` 100):**
+  1. **Capital `"S"` Button (`ESC` / `Options`):** Opens the 3-tab system modal:
+     * **Players:** Server roster with R6 headshots and live device icons (**Windows**, **Linux/Steam Deck**, **Apple iOS/macOS**, **Android**, **PS5**, **Xbox Series X/S**—automatically showing a generic `"Console"` icon for rival consoles on PS5/Xbox to satisfy platform certification).
+     * **Settings:** Real-time **Graphics Quality Slider (`1–10` Low/Potato to Max)**, **FPS Cap Selector (`30`, `60`, `120`, `144`, `240`, `Unlimited`)**, Shift-Lock toggle, mouse/touch sensitivity, and audio sliders.
+     * **Controls:** Auto-detected control diagram matching PC keyboard/mouse, mobile touch, Xbox, or PS5.
+     * **Bottom Bar:** Quick **Leave Game (`L`)**, **Reset Character (`R`)**, and **Resume (`ESC`)** buttons.
+  2. **Chat Bubble (`/`):** Toggles the translucent top-left chat box. Server-side filter masks cuss words with `####` with **zero punishment for standard filtered swearing**; graduated chat-only mutes apply only to filter bypassing, slurs, harassment, or doxxing.
+  3. **Three-Line Menu (`≡`):** Quick dropdown for **Leaderboard (`Tab`)**, **Backpack (`~`)**, **Emotes**, and **Quick Profile**.
+* **Device Adaptation:** Scales from `36×36px` on Desktop to `44×44px` with Dynamic Island/notch safe margins on iOS/Android, and switches to 10-foot TV bumper navigation (`LB/RB` or `L1/R1`) + D-Pad Quick-Chat Wheel on PS5 and Xbox Series X/S.
+
+### D. Upgraded 5-Layer Privacy-First Anti-Cheat (Replacing Section 5)
+> **Core Security Policy:** Studworks never claims to be "100% cheat-proof." Our goal is to make cheating technically difficult, neutralize unfair advantages on the server, protect legitimate players with fair appeals, and never inspect personal files or compromise privacy.
+* **Layer 1 — Server Authority:** 100% server-authoritative R6 movement/physics over encrypted UDP/QUIC (`quinn`/`renet`), server-side weapon raycasts, and 250ms lag-compensated melee `HitboxService` (blocks fly, noclip, speed hacks, and Silent Aim).
+* **Layer 2 — Information Protection (Server-Side Interest Management / Anti-ESP):** 3D spatial grid + line-of-sight occlusion culling withholds hidden/distant player coordinates from network replication (accounting for radar, footsteps, and spectator exceptions while preventing metadata leaks).
+* **Layer 3 — Calibrated Behavioral Detection:** Multi-session statistical suspicion scoring calibrated by input device, sensitivity, latency, and skill level—decoupled from instant bans so suspicious scores trigger deeper monitoring rather than false bans.
+* **Layer 4 — Client Integrity:** Compiler-free client Luau VM with shuffled opcodes, **Apple App Attest** (iOS 16.0+ minimum), **Google Play Integrity API**, Windows `SetProcessMitigationPolicy`, Rust symbol stripping/LTO/`obfstr` string encryption, anti-debugging, and runtime **BLAKE3** `.text` memory-hash checks.
+* **Layer 5 — Graduated Enforcement & Telemetry Privacy:** Lag desyncs rubberband silently; confirmed behavioral cheats follow a **3-Day → 14-Day → Permanent** suspension ladder; memory/injector detections trigger delayed ban waves (12–48h); **hardware bans are reversible and reserved strictly for confirmed ban evasion**; user-space checks inspect only the Studworks process with strict log retention limits and transparent appeals.
+
+### E. Spatial Voice Chat + Real-Time RAM-Only Safety Detector
+* **3D Proximity Opus Audio:** Opt-in 13+ (or Parent-PIN unlocked) spatial voice routed through a dedicated Rust Voice SFU (`60-stud` proximity radius, `24 kbps` Opus codec, floating mic icon above R6 heads, one-click local mute).
+* **Real-Time RAM-Only Detector (Zero Audio Stored):** Activates immediately when a player unmutes, scanning a **2.5-second rolling audio buffer strictly in RAM** (deleted immediately, never saved to disk).
+  * **1st Offense:** Instantly cuts mic transmission mid-sentence and displays a live warning banner.
+  * **2nd Offense:** Automatic **10-minute voice timeout** enforced via Redis (`EX 600`), escalating only for repeated abuse.
+
+### F. 4-Layer Anti-Bypass 13+ Verification (Zero IDs / Zero Face Scans)
+1. Neutral birthdate gate + device-level `iOS Keychain` / `Android EncryptedSharedPreferences` retry lockout.
+2. Automatic OS-level family/child signals (**iOS Screen Time**, **Android Google Family Link**, **Xbox/PS5 Parental Controls**).
+3. 14–30 day new-account probation before unlocking Voice Chat (or anonymous age tokens via **Yoti / k-ID**).
+4. In-RAM self-disclosure & youth-safety guardrails.
+
+### G. Bottom-Right Official Announcements Widget (`studworks.com`)
+* **Frontend UI:** Collapsible dock pinned at `bottom: 0; right: 20px` in Royal Blue (`#0074BD`) with an unread dot badge; expands to show the latest 3–5 official posts (`[UPDATE]`, `[EVENT]`, `[MAINTENANCE]`, `[COMMUNITY]`) with **Founder / Administrator** badges and a link to `/announcements`.
+* **Backend RBAC:** Stored in PostgreSQL `official_announcements` (cached in Redis) and protected by `RequireAdminOrStaffRole` middleware in Rust `Axum` so **only the Founder and authorized Staff** can publish posts, pushed live via Server-Sent Events (SSE).
+
+### H. Recommended Development PC Specs (When Ready to Buy)
+* **Sweet-Spot Creator Rig (~\$1,000–\$1,300):**
+  * **CPU:** AMD Ryzen 7 7700X / 9700X (8-Core) or Intel Core Ultra 7 265K (fast multi-threaded Rust `cargo` compiles)
+  * **RAM:** 32 GB DDR5 (`2×16 GB`)
+  * **GPU:** NVIDIA RTX 4060 Ti / RTX 5060 or AMD RX 7700 XT / 9060 XT
+  * **Storage:** 1 TB or 2 TB PCIe Gen4 NVMe SSD
+  * **OS:** Dual-Boot **Windows 11 + Linux** (or Windows 11 + WSL2 Ubuntu) to test both `.exe` and Flathub builds natively.
