@@ -153,39 +153,6 @@
   * Neutral birthdate gate at sign-up; under-13 accounts require a legally appropriate parental-consent process before collecting or processing covered personal information; an email check or PIN alone must not be assumed to satisfy legal requirements.
   * Single-page parent controls for **Chat Mode**, **Game Maturity Rating**, **Monthly Spending Cap**, **Daily Playtime Limit**, and one-click account deletion.
 9
-## 5. Five-Layer Privacy-First Anti-Cheat & Security Architecture
-
-> **Core Security Policy:** Studworks never claims to be "100% cheat-proof." Instead, our goal is to make cheating technically difficult, neutralize unfair advantages at the server level, protect legitimate players with fair appeals, and **never use anti-cheat as an excuse to spy on players' personal files or compromise privacy**.
-
-### Layer 1 — Server Authority (Movement, Physics & Hit Validation)
-* **100% Server-Authoritative R6 Physics:** Clients send only raw inputs (`Move`, `Jump`, `LookYaw`, `LookPitch`) over encrypted UDP/QUIC (`quinn` / `renet`). Dedicated Linux Rust servers calculate movement and physics—rejecting or correcting movement that fails server-side validation.
-* **Server-Side Raycasts & Hitboxes:** Weapon raycasts and melee `HitboxService` checks run strictly from the shooter's server-verified position and camera angle (with 250ms lag compensation), neutralizing Silent Aim.
-
-### Layer 2 — Information Protection (Server-Side Interest Management / Anti-ESP)
-* **Principle of Minimum Disclosure:** The server never sends positional data a player does not legitimately need.
-* **Spatial Grid + Line-of-Sight Culling:** Maps are partitioned into a fast 3D spatial grid in Rust. Hidden or distant opponents behind solid walls are withheld from network replication (with smart corner-peek buffers so legitimate players never see opponents pop in late).
-* **Gameplay-Aware Exceptions & Leak Prevention:** Explicitly accounts for legitimate game mechanics (radar abilities, footsteps/audio cues, spectator cameras) while stripping hidden player coordinates from secondary replicated objects, particle emitters, and metadata. *(Note: Reduces cross-wall ESP dramatically, though visible on-screen entities remain readable by the local renderer.)*
-
-### Layer 3 — Calibrated Behavioral Detection (Decoupled From Instant Bans)
-* **Multi-Session Statistical Scoring:** Evaluates aiming smoothness, snap consistency, and click-interval entropy over **hundreds of observations across multiple matches**—never banning off a single lucky shot.
-* **Context-Normalized Calibration:** Separate statistical baselines account for **input device** (mouse/keyboard vs. controller aim assist vs. mobile touch), **sensitivity settings**, **network latency/jitter**, and high-skill player patterns.
-* **Detection ≠ Automatic Ban:** High suspicion scores trigger **increased server telemetry monitoring and human/Mythos-assisted review** rather than instant permanent bans.
-
-### Layer 4 — Client Integrity & Binary Hardening
-* **Compiler-Free Client Luau VM:** Luau text-to-bytecode compilation exists *only* on backend servers and inside Studworks Studio. Client builds strip the compiler completely and use encrypted bytecode with per-update shuffled opcodes.
-* **Platform Hardware Attestation:** **Apple App Attest** (iOS) and **Google Play Integrity API** (Android) block modified `.ipa`/`.apk` clients and unverified emulators.
-* **OS & Binary Hardening:** Windows `SetProcessMitigationPolicy` (`MicrosoftSignedOnly` + `ProhibitDynamicCode`), Rust release hardening (`strip = "symbols"`, `lto = "fat"`, `panic = "abort"`, `obfstr` compile-time string encryption), anti-debugging checks, and signed update verification. These measures increase tampering cost but do not replace server-side security.
-
-### Layer 5 — Graduated Enforcement, Appeals & Telemetry Privacy
-* **Proportionate Enforcement Ladder:**
-  * *Lag / Physics Desyncs:* Silent server rubberbanding (zero punishment).
-  * *1st Confirmed Behavioral Offense:* Instant server kick + temporary account suspension (e.g., 3 days) with clear explanation.
-  * *Repeat Offenses:* Escalating suspensions (14 days → Permanent account termination) + delayed ban waves (12–48h) for memory/injector detections.
-  * *Hardware / Device Bans:* Reserved **strictly for confirmed ban evasion** or commercial cheat distribution—never automatic on first offenses, and always reversible to protect shared family PCs or resold devices.
-* **Transparent Ban Appeals:** Every suspended or banned account gets a clear, accessible appeal review process on `studworks.com`.
-* **Strict Anti-Cheat Telemetry Privacy:** User-space checks inspect *only* the Studworks game process—never personal files, browser history, or background apps. Security logs collect minimal gameplay telemetry, enforce strict retention deletion windows, restrict internal access, and are documented transparently in the Privacy Policy.
----
-
 ## 9. Blueprint Addendum — Latest Refinements & System Specs
 
 ### A. Clean-Room 6-Part Blocky Avatar (`R6 Classic`)
@@ -213,7 +180,9 @@
   3. **Three-Line Menu (`≡`):** Quick dropdown for **Leaderboard (`Tab`)**, **Backpack (`~`)**, **Emotes**, and **Quick Profile**.
 * **Device Adaptation:** Scales from `36×36px` on Desktop to `44×44px` with Dynamic Island/notch safe margins on iOS/Android, and switches to 10-foot TV bumper navigation (`LB/RB` or `L1/R1`) + D-Pad Quick-Chat Wheel on PS5 and Xbox Series X/S.
 
-### D. Upgraded 5-Layer Privacy-First Anti-Cheat (Replacing Section 5)
+### D. Anti-Cheat Implementation Roadmap
+* Implement the five-layer design in Section 5 incrementally: server authority first, then replication minimization, calibrated detection, client integrity, and enforcement/appeals.
+* Gate each stage on threat-model review, measurable abuse-resistance tests, privacy review, and false-positive evaluation. Do not deploy automated permanent bans as an initial milestone.
 > **Core Security Policy:** Studworks never claims to be "100% cheat-proof." Our goal is to make cheating technically difficult, neutralize unfair advantages on the server, protect legitimate players with fair appeals, and never inspect personal files or compromise privacy.
 * **Layer 1 — Server Authority:** 100% server-authoritative R6 movement/physics over encrypted UDP/QUIC (`quinn`/`renet`), server-side weapon raycasts, and 250ms lag-compensated melee `HitboxService` (helps detect or reject invalid movement and hit claims).
 * **Layer 2 — Information Protection (Server-Side Interest Management / Anti-ESP):** 3D spatial grid + line-of-sight occlusion culling withholds hidden/distant player coordinates from network replication (accounting for radar, footsteps, and spectator exceptions while preventing metadata leaks).
@@ -227,11 +196,11 @@
   * **1st Offense:** Instantly cuts mic transmission mid-sentence and displays a live warning banner.
   * **2nd Offense:** Automatic **10-minute voice timeout** enforced via Redis (`EX 600`), escalating only for repeated abuse.
 
-### F. 4-Layer Anti-Bypass 13+ Verification (Zero IDs / Zero Face Scans)
-1. Neutral birthdate gate + device-level `iOS Keychain` / `Android EncryptedSharedPreferences` retry lockout.
-2. Automatic OS-level family/child signals (**iOS Screen Time**, **Android Google Family Link**, **Xbox/PS5 Parental Controls**).
-3. 14–30 day new-account probation before unlocking Voice Chat (or anonymous age tokens via **Yoti / k-ID**).
-4. In-RAM self-disclosure & youth-safety guardrails.
+### F. Age Assurance & Parent-Control Design (Requires Legal Review)
+1. Use a neutral age-screening flow as one signal, not as proof of age.
+2. Evaluate platform family controls and privacy-preserving verification options where available.
+3. Apply age-appropriate defaults, parental controls, and feature restrictions based on applicable law and platform rules.
+4. Obtain specialist legal review of parental consent, age assurance, voice/chat eligibility, data minimization, and retention before launch. A probation period or self-disclosure is not a substitute for required consent.
 
 ### G. Bottom-Right Official Announcements Widget (`studworks.com`)
 * **Frontend UI:** Collapsible dock pinned at `bottom: 0; right: 20px` in Royal Blue (`#0074BD`) with an unread dot badge; expands to show the latest 3–5 official posts (`[UPDATE]`, `[EVENT]`, `[MAINTENANCE]`, `[COMMUNITY]`) with **Founder / Administrator** badges and a link to `/announcements`.
