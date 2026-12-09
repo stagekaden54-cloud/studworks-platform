@@ -213,7 +213,7 @@
   * **GPU:** NVIDIA RTX 4060 Ti / RTX 5060 or AMD RX 7700 XT / 9060 XT
   * **Storage:** 1 TB or 2 TB PCIe Gen4 NVMe SSD
   * **OS:** Dual-Boot **Windows 11 + Linux** (or Windows 11 + WSL2 Ubuntu) to test both `.exe` and Flathub builds natively.
-### 10. Studs Purchase & Multi-Platform Checkout Flow
+## 10. Studs Purchase & Multi-Platform Checkout Flow
 * **Cross-Platform Wallet Design (Policy-Dependent):** Design a central entitlement ledger where cross-platform balance sharing is enabled only where permitted by the relevant platform-holder rules, payment terms, consumer law, and regional requirements. Keep purchase provenance and platform restrictions explicit; do not assume every purchased currency balance can be shared across every storefront.
 * **Website Checkout (`://studworks.com` via Paddle):**
   * **Supported Payment Methods:** Credit/Debit Cards, Apple Pay, Google Pay, PayPal, and regional payment methods via **Paddle** (Merchant of Record — handles all global VAT and U.S. sales tax automatically).
