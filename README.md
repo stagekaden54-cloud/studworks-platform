@@ -11,7 +11,7 @@
 * **Virtual Currency:** **Studs** (optional purchases; platform is 100% free forever)
 * **Custom Desktop URI Schemes:**
   * Player Client: `studworks://launch?ticket=<ONE_TIME_REDIS_TOKEN>`
-  * Studio Editor: `studworks-studio://open?placeId=<PLACE_ID>`
+  * Studio Editor: ``studworks-studio://open?placeId=<PLACE_ID>``
 * **Linux Flatpak App IDs:** `com.studworks.Player` & `com.studworks.Studio`
 * **Clean-Room Legal Rule:** Zero leaked code, zero ripped textures/meshes/sounds, and zero trademarked terms (`Roblox`, `Blox`, `Robux`) anywhere in code, branding, or app store descriptions.
 
