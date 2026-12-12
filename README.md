@@ -1,7 +1,7 @@
 # studworks-platform
 # STUDWORKS — Master Platform & Engine Blueprint (`STUDWORKS_BLUEPRINT.md`)
 
-> **Core Mission:** Build a 100% private, fan-owned, privacy-first multiplayer 3D sandbox platform and creation engine inspired by the classic 2016 stud-and-block aesthetic—free forever to play, built clean-room from scratch on modern memory-safe technology, and engineered to eliminate the anti-cheat, Linux support, and corporate policy flaws of legacy platforms.
+> **Core Mission:** Build an independently developed, privacy-conscious multiplayer 3D sandbox platform and creation engine inspired by the colorful, block-based game aesthetic of the mid-2010s. Studworks is designed as a free-to-play platform with optional purchases, original technology and assets, broad device support, creator tools, and server-authoritative security.
 
 ---
 
@@ -11,7 +11,7 @@
 * **Virtual Currency:** **Studs** (optional purchases; platform is 100% free forever)
 * **Custom Desktop URI Schemes:**
   * Player Client: `studworks://launch?ticket=<ONE_TIME_REDIS_TOKEN>`
-  * Studio Editor: `studworks-studio://open?placeId=<PLACE_ID>`
+  * Studio Editor: ``studworks-studio://open?placeId=<PLACE_ID>``
 * **Linux Flatpak App IDs:** `com.studworks.Player` & `com.studworks.Studio`
 * **Clean-Room Legal Rule:** Zero leaked code, zero ripped textures/meshes/sounds, and zero trademarked terms (`Roblox`, `Blox`, `Robux`) anywhere in code, branding, or app store descriptions.
 
@@ -28,13 +28,13 @@
   * **Android:** Google Play Store (enforced with **Google Play Integrity API**).
 * **Wave 3 — Current-Gen Consoles Only (Post-LLC & Live Traction):**
   * **Xbox Series X/S** (via **ID@Xbox**) & **PlayStation 5** (via **PlayStation Partners**).
-  * *Intentionally Excluded:* Last-gen consoles (PS4, Xbox One), Nintendo Switch / Switch 2, and VR headsets (Meta Quest / SteamVR).
+  * *Intentionally Excluded from the initial platform scope:* Last-gen consoles (PS4, Xbox One) and Nintendo Switch / Switch 2. VR is not an initial launch commitment; a future VR client may be evaluated separately after performance, comfort, accessibility, and platform requirements are validated.
 
 ---
 
 ## 3. Proprietary Studworks Engine & Client Architecture
 
-* **Engine Ownership:** Studworks will develop its own engine, primarily in **Rust**. Studworks Engine is no longer the planned runtime, renderer, scene shell, or shipping-engine dependency. The engine architecture, runtime, scene model, asset pipeline, scripting integration, and platform abstractions are Studworks-owned designs and implementations.
+* **Engine Ownership:** Studworks will develop and own its own engine, primarily in **Rust**. The Studworks Engine is the planned runtime, renderer, scene/world system, asset pipeline, scripting integration, and platform abstraction layer. External libraries may be evaluated as replaceable components; they do not replace the Studworks Engine or define the platform's identity.
 * **Shared Engine Core:** Common systems include the scene graph/world model, entity and component systems, resource and asset management, animation, audio, input, physics integration, networking, UI framework, scripting bridge, profiling, and diagnostics.
 * **Rendering Architecture:** All engine systems call a Studworks-owned **Renderer API**. The API separates engine-facing rendering concepts from platform-specific graphics implementations:
   * **PC:** Evaluate Rust-native **wgpu** or a C/C++ renderer such as **bgfx** as candidate backends. Treat these as replaceable implementation choices, not as the Studworks Engine itself.
@@ -47,11 +47,11 @@
 * **Physics:** Evaluate Jolt and Rapier against the engine's deterministic, networking, platform, and licensing requirements. Use client prediction for responsiveness and server reconciliation for authoritative outcomes; do not assume that every client-side simulation result is trustworthy.
 * **Character Systems:** Support an original six-part **Studworks Classic** rig and a more articulated **Studworks Advanced** rig. Keep rig definitions, joint layouts, animation retargeting, hitboxes, and creator-facing APIs documented as Studworks formats rather than copying proprietary assets or source code.
 * **Console UI:** Build a shared Rust UI framework with controller-first focus navigation, TV-safe layouts, dynamic button glyphs, accessibility options, and platform-specific integration adapters. Do not depend on Studworks Engine scenes or Studworks Engine-specific UI files.
-* **Performance Targets:** Treat 60 FPS as a baseline target and 120 FPS as an optional high-refresh target where the console, display, game workload, and platform certification allow it. Offer Low, Medium, High, Ultra, and Max quality presets, plus supported per-setting controls. Resolution and frame rate are measured outcomes—not guarantees. Use profiling, frame-time budgets, dynamic resolution where permitted, and platform-specific quality profiles.
+* **Performance Targets:** Treat 60 FPS as a general desktop/console target and higher refresh rates, including 120 FPS, as optional targets where the device, display, workload, and platform rules allow them. Offer Low, Medium, High, Ultra, and Max quality presets, plus supported per-setting controls. Resolution and frame rate are measured outcomes—not guarantees. Use profiling, frame-time budgets, dynamic resolution where permitted, and platform-specific quality profiles.
 
 ## 4. Studworks Studio (Creator Tools & Opt-In AI)
 * **Classic 2016 Workspace Layout:** Clean top ribbon bar (Select, Move, Scale, Rotate, Material, Color, Anchor, Lock, Play Solo/Server) + dockable Explorer, Properties, Toolbox, and Output panels.
-* **Built-In Action & Combat Tools (For *Battlegrounds* & *Blox Fruits*-Style Games):**
+* **Built-In Action-Game Tools:**
   * **`HitboxService`:** Frame-accurate server-validated spatial hitboxes (eliminating client hit-detection exploits).
   * **R6 Keyframe Animation Editor & VFX Sequencer:** Smooth combo animations, camera shakes, hit-stop frames, and particle trails.
   * **Voxels / Part Destruction API:** Native fracturing and timed map regeneration for destructible arenas.
@@ -138,21 +138,20 @@
   * **"Server Melter" Award:** Special badge & profile trophy awarded to creators whose game updates push server concurrency to record highs.
   * **Non-Tradable Account Tenure Tiers:** *Newcomer*, *Regular* (3 mo), *Veteran* (1 yr), *Pioneer* (2 yr), *Founding Legend* (5 yr).
 * **Fix-First Creator Moderation:**
-  * Automated pre-upload AI scanning blocks explicit textures, copyrighted audio, and CSAM before publishing.
-  * For accidental violations, moderators temporarily unlist the game and highlight the exact flagged asset so the creator can fix it and republish rather than losing their account.
+  * Automated safety and rights-management tools may flag potentially disallowed textures, audio, or other uploads for review. Automated matches are signals for trained review, not final legal findings or the sole basis for severe enforcement.
+  * Where appropriate, moderators may temporarily restrict or unlist specific content while reviewing a report, identify the affected asset to the creator when safe and appropriate, and provide a correction or appeal path. Serious safety incidents require a separate protective response.
 * **Staff Maturity Verification (Zero ID / Face Scans):**
-  * **16+ Community Helpers:** Verified via historical account birthdate + 6-month clean tenure + anonymous age-verification tokens (**Yoti / k-ID**) + written maturity scenario interview.
-  * **18+ Trust & Safety Moderators:** Strictly trusted adult team members onboarded via **Stripe Connect**, never random public ID uploads.
+  * **16+ Limited Community Helpers:** Any youth participation must be lawful, voluntary, appropriately supervised, narrowly permissioned, and reviewed by qualified adults. Helpers under 18 must not independently handle sensitive child-safety reports, payment disputes, legal notices, or private user data.
+  * **18+ Moderation and Trust & Safety Roles:** Adults supervise users and handle sensitive reports, escalations, and enforcement. Staff screening and age-assurance methods must be proportionate, privacy-conscious, and reviewed for legal compliance; payment onboarding is not an age-verification substitute.
 
 ---
 
 ## 8. Privacy, Child Safety (COPPA) & Legal Policies
 * **Data-Minimizing Verification Goal:** Prefer privacy-preserving age and parent-verification methods, but do not promise that no ID-based verification will ever be required in every jurisdiction or by every platform. Any verification design requires legal review and clear data-retention limits.
-* **Zero Ad Trackers & Minimal Data:** No third-party ad networks, no selling user data, optional email for 13+ accounts, and RAM-only temporary IP routing.
+* **Zero Ad Trackers & Minimal Data (Policy Goal):** No third-party behavioral-advertising trackers and no sale of personal data. Collect only data needed to operate, secure, and support the service; define retention periods and access controls. Email requirements and age-based account features must follow applicable law and platform rules. Network routing necessarily processes connection metadata, so do not describe IP handling as RAM-only.
 * **Best-in-Class Parent Portal (`/parent`):**
   * Neutral birthdate gate at sign-up; under-13 accounts require a legally appropriate parental-consent process before collecting or processing covered personal information; an email check or PIN alone must not be assumed to satisfy legal requirements.
   * Single-page parent controls for **Chat Mode**, **Game Maturity Rating**, **Monthly Spending Cap**, **Daily Playtime Limit**, and one-click account deletion.
-9
 ## 9. Blueprint Addendum — Latest Refinements & System Specs
 
 ### A. Clean-Room 6-Part Blocky Avatar (`R6 Classic`)
@@ -173,7 +172,7 @@
 * **Top-Left Dock (`CanvasLayer` 100):**
   1. **Capital `"S"` Button (`ESC` / `Options`):** Opens the 3-tab system modal:
      * **Players:** Server roster with R6 headshots and live device icons (**Windows**, **Linux/Steam Deck**, **Apple iOS/macOS**, **Android**, **PS5**, **Xbox Series X/S**—automatically showing a generic `"Console"` icon for rival consoles on PS5/Xbox to satisfy platform certification).
-     * **Settings:** Real-time **Graphics Quality Presets (Low, Medium, High, Ultra, Max)**, **FPS Cap Selector (platform-supported 30, 60, 120, and other appropriate limits)****, Shift-Lock toggle, mouse/touch sensitivity, and audio sliders.
+     * **Settings:** Real-time **Graphics Quality Presets (Low, Medium, High, Ultra, Max)**, **FPS Cap Selector (platform-supported 30, 60, 120, and other appropriate limits)**, Shift-Lock toggle, mouse/touch sensitivity, and audio sliders.
      * **Controls:** Auto-detected control diagram matching PC keyboard/mouse, mobile touch, Xbox, or PS5.
      * **Bottom Bar:** Quick **Leave Game (`L`)**, **Reset Character (`R`)**, and **Resume (`ESC`)** buttons.
   2. **Chat Bubble (`/`):** Toggles the translucent top-left chat box. Server-side filter masks cuss words with `####` with **zero punishment for standard filtered swearing**; graduated chat-only mutes apply only to filter bypassing, slurs, harassment, or doxxing.
@@ -187,8 +186,8 @@
 * **Layer 1 — Server Authority:** 100% server-authoritative R6 movement/physics over encrypted UDP/QUIC (`quinn`/`renet`), server-side weapon raycasts, and 250ms lag-compensated melee `HitboxService` (helps detect or reject invalid movement and hit claims).
 * **Layer 2 — Information Protection (Server-Side Interest Management / Anti-ESP):** 3D spatial grid + line-of-sight occlusion culling withholds hidden/distant player coordinates from network replication (accounting for radar, footsteps, and spectator exceptions while preventing metadata leaks).
 * **Layer 3 — Calibrated Behavioral Detection:** Multi-session statistical suspicion scoring calibrated by input device, sensitivity, latency, and skill level—decoupled from instant bans so suspicious scores trigger deeper monitoring rather than false bans.
-* **Layer 4 — Client Integrity:** Compiler-free client Luau VM with shuffled opcodes, **Apple App Attest** (iOS 16.0+ minimum), **Google Play Integrity API**, Windows `SetProcessMitigationPolicy`, Rust symbol stripping/LTO/`obfstr` string encryption, anti-debugging, and runtime **BLAKE3** `.text` memory-hash checks.
-* **Layer 5 — Graduated Enforcement & Telemetry Privacy:** Lag desyncs rubberband silently; confirmed behavioral cheats follow a **3-Day → 14-Day → Permanent** suspension ladder; memory/injector detections trigger delayed ban waves (12–48h); **hardware bans are reversible and reserved strictly for confirmed ban evasion**; user-space checks inspect only the Studworks process with strict log retention limits and transparent appeals.
+* **Layer 4 — Client Integrity:** Use signed releases, secure update verification, and platform-supported integrity signals where available. Any desktop user-space integrity check must be narrowly scoped to Studworks itself, documented, proportionate, and compatible with accessibility and legitimate system tools. Do not treat obfuscation or client checks as a security boundary.
+* **Layer 5 — Graduated Enforcement & Telemetry Privacy:** Use proportionate, evidence-based enforcement with clear notice categories, defined review procedures, limited telemetry retention, and an appeal path. Do not pre-commit to fixed suspension durations or hardware bans before threat modeling, false-positive testing, legal review, and operational safeguards are complete.
 
 ### E. Spatial Voice Chat + Real-Time RAM-Only Safety Detector
 * **3D Proximity Opus Audio:** Opt-in 13+ (or Parent-PIN unlocked) spatial voice routed through a dedicated Rust Voice SFU (`60-stud` proximity radius, `24 kbps` Opus codec, floating mic icon above R6 heads, one-click local mute).
@@ -229,3 +228,95 @@
   * **iOS (`StoreKit 2`), Android (`Google Play Billing`), Xbox Store, and PlayStation Store** use native platform IAP dialogs and server-side receipt verification.
   * Mobile and console clients display standard Studs packs only (never referencing the +20% web bonus or external website checkout links inside native apps) to support platform-specific billing and entitlement rules, subject to each store's current policies and legal review.
 * **Digital Gift Codes (Post-Launch Expansion):** Once established, sell digital **Studworks Gift Codes** directly on `studworks.com` via Paddle (emailing a single-use redeemable code stored hashed in PostgreSQL) without needing physical retail card manufacturing.
+
+
+## 11. Classic Visual Identity & Rendering Direction
+
+* **Art Direction:** Studworks' default visual identity is a colorful, approachable, block-based style inspired by the broad look and feel of mid-2010s sandbox games. It is not intended to become photorealistic.
+* **World Appearance:** Prefer simple geometric architecture, readable silhouettes, bright colors, blue skies, green terrain, clean surfaces, and restrained visual effects.
+* **Materials & Lighting:** Provide simple plastic-like and matte materials, straightforward sunlight, soft shadows, readable ambient shading, and lightweight water and particle effects. Keep the visual language consistent across quality presets.
+* **Character Style:** The original six-part Studworks Classic rig is the default nostalgic character style. The more articulated Studworks Advanced rig is an optional character system, not a replacement for the Classic identity.
+* **Quality Presets:** Low, Medium, High, Ultra, Max, and Custom may adjust resolution, shadow quality, view distance, effects, texture detail, and other supported rendering costs. Higher settings improve rendering fidelity and smoothness without changing the fundamental art direction into realism.
+* **Performance:** Profile on representative hardware. Prefer stable frame times and readable gameplay over expensive effects. Frame-rate options are device- and platform-dependent and are never guaranteed by a display's refresh-rate capability alone.
+* **Originality:** All shipped meshes, textures, UI assets, audio, character designs, and branding must be original or properly licensed. Nostalgia is a visual direction, not permission to copy another platform's proprietary assets.
+
+## 12. Games Catalog, Discovery & Experience Details
+
+* **Game Selection:** Selecting a catalog entry opens an experience-details page before launch.
+* **Experience Information:** Show the game title, creator identity, description, creator-provided game icon, optional creator-provided banner, player count or server availability where reliable, content rating, relevant tags, and last-updated information.
+* **Optional Artwork:** A creator may omit a banner. In that case, use a consistent Studworks fallback background or generated layout treatment; do not leave a broken or empty image region. Validate image dimensions, file type, size, and content before publication.
+* **Primary Actions:** Provide a clear Play action, creator/profile navigation, and a share action where supported.
+* **Game-Card Context Menu:** A three-line menu beside a game entry opens actions such as Report Game, Game Information, Share Game, and—only for authorized users—Edit in Studio. This catalog menu is separate from the in-game system menu described elsewhere in this blueprint.
+* **Accessible UI:** Support keyboard, mouse, touch, controller focus navigation, screen-safe layouts, readable text, and platform-appropriate confirmation dialogs.
+
+## 13. Catalog Uploads & Asset Validation
+
+* **Primary 3D Interchange Format:** GLB (.glb) is the preferred creator upload format for static models and supported material, texture, rig, and animation data.
+* **Additional Interchange Formats:** OBJ (.obj) for basic static geometry, with any required material sidecar files; FBX (.fbx) for supported model, rig, and animation workflows. Importers must be versioned and tested.
+* **Image & Texture Formats:** PNG, JPEG/JPG, and WebP may be accepted for clothing templates, thumbnails, and supported textures. TGA may be considered later. KTX2 is primarily an optimized runtime texture format produced by the asset pipeline, not necessarily a creator-facing upload requirement. STL is optional and limited to basic geometry if ever supported.
+* **Catalog Categories:** Hats, face accessories, shoulder accessories, back accessories, other approved avatar accessories, classic shirt and pants templates, and other categories added through documented review.
+* **Clothing Templates:** Publish original Studworks UV templates and document their dimensions, UV layout, transparency rules, and preview process. Do not require creators to reverse-engineer another platform's templates.
+* **Validation:** Enforce configurable file-size, geometry, material, texture-dimension, animation, and complexity budgets. Reject malformed files and unsupported features safely. Parse uploads in isolated workers with resource limits.
+* **Safety & Rights:** Scan and review uploads for policy violations and potential rights conflicts. Automated matches are review signals, not conclusive ownership determinations. Require creators to confirm they have the rights and permissions needed to upload and distribute their content.
+* **Conversion:** Convert approved source files into versioned, optimized Studworks runtime assets and platform-specific variants. Keep source files separate from runtime packages where appropriate.
+* **No Automatic Script Execution:** Imported assets and project files must never execute embedded scripts during upload, preview, conversion, or moderation.
+
+## 14. Edit in Studio & Project Permissions
+
+* **Visibility:** Show Edit in Studio only when the signed-in account is the experience owner or has an explicitly granted editing permission. Authorized administrators may use a separately audited support workflow only when their role and purpose permit it.
+* **Server-Side Authorization:** The client interface is not an access-control boundary. Before issuing project access or a launch ticket, the platform backend must verify the user's identity, project membership, role, permission scope, and current authorization.
+* **Installed Studio:** If Studworks Studio is installed, the player client may invoke the registered studworks-studio://open?placeId=<PLACE_ID> URI scheme with a short-lived, single-use authorization ticket. Do not place long-lived credentials or reusable secrets in the URI.
+* **Studio Handoff:** Studio validates the ticket with the platform, retrieves only the project the user is authorized to edit, and opens the latest saved version. Expired, replayed, revoked, or incorrectly scoped tickets must be rejected.
+* **Studio Not Installed:** Show an official installation prompt and supported download instructions. After installation, the user can return to the experience and choose Edit in Studio again.
+* **Editing Scope:** Authorized creators can edit supported world content, scripts, mechanics, assets, and settings. Collaborators receive only the permissions granted by the owner.
+* **Version History:** Save immutable project revisions or snapshots with timestamps and authorship metadata. Provide a reviewed restore workflow so creators can recover from a broken update without silently overwriting newer work.
+* **Auditability:** Record security-relevant project access and administrative actions with limited retention and role-restricted access.
+
+## 15. Starter Place & New-Creator Onboarding
+
+* **Default Project:** Every new creator account receives a private, editable Starter Place in its project library. Creating the project does not automatically publish it.
+* **Baseplate Template:** The default Starter Place includes a simple baseplate, sky and lighting, a spawn location, a basic camera and player controller, the Studworks Classic character, and a small set of basic building objects.
+* **First Studio Launch:** On first opening Studio, guide the creator into the Starter Place with a brief explanation of the Viewport, Explorer, Properties, Toolbox/Asset Browser, Output, Save, and Play Test controls.
+* **Templates:** Offer optional starting templates such as Classic Obby, Town, Racing, and an empty Baseplate. Templates must be original Studworks content and remain editable.
+* **Playtesting:** Provide Play, Pause, Stop, Restart, Play Solo, and local server/multiplayer simulation modes as those systems become available. Runtime-only test changes should not overwrite the saved project unless the creator explicitly applies them.
+* **Creator Choice:** The Starter Place is a starting point, not a restriction. Creators may rename, replace, reset, or delete it and create a new project.
+
+## 16. Reports, Copyright Takedowns & Legal Requests
+
+* **Separate Workflows:** Keep ordinary game-safety reports, intellectual-property complaints, and formal legal requests as distinct case types with separate forms, permissions, queues, and procedures.
+* **Game-Safety Reports:** Offer clear categories such as inappropriate content, graphic violence, harassment or bullying, and other policy concerns. Allow optional context and a relevant in-experience or asset location. Provide a confirmation reference and a way to view report status where appropriate.
+* **Copyright Complaints:** Collect the claimant's contact details, identification of the protected work, the specific Studworks material at issue, its location, an explanation of the claimed infringement, and the declarations or signature required by applicable law. Do not treat an incomplete allegation as a proven violation.
+* **Trademark & Other Rights Complaints:** Route these to a separate intellectual-property review process. Do not label every rights complaint as a DMCA notice.
+* **Formal Legal Requests:** Restrict intake and review to trained, authorized adult personnel with qualified legal counsel available. Validate the issuing authority, scope, authenticity, deadlines, jurisdiction, and disclosure requirements before acting.
+* **Case Lifecycle:** Use auditable states such as Received, Awaiting Information, Under Review, Temporarily Restricted, Actioned, Rejected, Counter-Notice/Appeal Received, and Closed. A temporary restriction must be justified by policy, risk, and applicable law; it is not an automatic response to every complaint.
+* **DMCA Procedures:** Where US DMCA safe-harbor procedures apply, implement the statutory notice, counter-notice, repeat-infringer, and restoration processes with legal review. Do not improvise deadlines or promise a particular outcome in the README.
+* **Creator Communication:** Notify affected creators when legally and safely appropriate. Explain the relevant policy category and available response or appeal path without disclosing sensitive reporter information.
+* **Evidence & Privacy:** Limit evidence collection to what is necessary. Restrict case access by role, protect contact details, maintain audit logs, define retention and deletion schedules, and prohibit public display of private claimant information.
+* **No Automated Legal Verdicts:** Automated matching may prioritize review but must not make final legal ownership or infringement determinations by itself.
+
+## 17. Official Client Build Cloud & Worker Fleet
+
+* **Purpose:** Build and test Studworks' own official player clients, Studio applications, and approved platform packages. This worker fleet is an internal release system, not an assumption that arbitrary creator projects receive access to official signing credentials.
+* **Coordinator:** A central service validates build requests, pins the exact source revision and dependency set, queues jobs, assigns eligible workers, collects logs and test results, and records immutable artifact metadata.
+* **Worker Targets:** Windows, Linux, macOS/iOS, Android, Xbox Series X|S, and PlayStation 5. Each target has its own supported toolchain, environment, packaging, and release requirements.
+* **Apple Builds:** iOS builds require Apple's supported toolchain and signing process, including macOS/Xcode access. A remote or hosted macOS worker may be used; owning a local Mac is not an architectural requirement.
+* **Android Builds:** Use the supported Android SDK/NDK and Rust target toolchains to produce appropriately signed test or release packages.
+* **Console Builds:** Xbox and PlayStation builds are conditional on platform-holder approval, authorized SDK access, and applicable testing and certification rules. Do not claim a console build is available before those conditions are met.
+* **Isolation:** Workers run jobs in isolated, short-lived environments with least-privilege credentials, restricted network access, cleanup, and audit logs. Signing keys and release secrets must be protected and unavailable to untrusted build inputs.
+* **Operations:** Provide queue status, cancellation, build logs, test summaries, artifact history, worker health, and release notifications. Require explicit approval before publishing or distributing a release package.
+* **Reproducibility:** Record source commit, toolchain versions, dependency lockfiles, build configuration, signing status, and artifact checksums for each build.
+
+## 18. Future VR Exploration
+
+* **Scope:** VR is a possible future platform, not an initial launch promise. It requires a separate product, comfort, accessibility, safety, and platform-approval review.
+* **Refresh Targets:** Evaluate 72 Hz, 80 Hz, 90 Hz, and 120 Hz modes only where a headset and runtime support them. These are target modes, not a promise that every experience will sustain every rate.
+* **Comfort & Performance:** Prioritize stable frame pacing, low motion-to-photon latency, comfortable locomotion options, readable UI, and predictable head tracking over expensive visual effects.
+* **Classic Art Direction:** Preserve the Studworks Classic block-based visual identity in VR. Higher performance settings must not turn the platform into a photorealistic experience.
+* **Device Testing:** Validate each headset/runtime combination independently. Headset refresh rate and application frame rate are related but are not interchangeable.
+
+## 19. Community Neutrality & Platform Governance
+
+* **Viewpoint-Neutral Rules:** Apply community standards consistently based on conduct and policy violations, not a user's political viewpoint or identity.
+* **Official Channels:** Do not use official Studworks channels, badges, or platform announcements for partisan campaigning or endorsements. Ordinary discussion may be permitted where it follows the same rules on harassment, threats, discrimination, and spam.
+* **No Belief Tests:** Do not require players, creators, contributors, or staff to adopt a particular political affiliation or personal belief.
+* **Accountability:** Publish clear rules, moderation explanations, conflict-of-interest expectations, staff permissions, and appeal procedures. Keep private personal information separate from public company communications while meeting applicable legal and business disclosure obligations.
