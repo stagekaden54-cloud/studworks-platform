@@ -29,6 +29,17 @@ pub enum TransportError {
     Tls(String),
 }
 
+fn ensure_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = ring_crypto_provider().install_default();
+    }
+}
+
+#[allow(deprecated)]
+fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn required_path(name: &str) -> Result<std::path::PathBuf, TransportError> {
     std::env::var_os(name)
         .map(std::path::PathBuf::from)
@@ -48,6 +59,7 @@ fn server_crypto() -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'stati
 }
 
 pub fn listen(addr: SocketAddr) -> Result<Endpoint, TransportError> {
+    ensure_crypto_provider();
     let (certs, key) = server_crypto()?;
     let mut server = ServerConfig::with_single_cert(certs, key)
         .map_err(|e| TransportError::Tls(e.to_string()))?;
@@ -57,6 +69,7 @@ pub fn listen(addr: SocketAddr) -> Result<Endpoint, TransportError> {
 }
 
 fn verified_client_config() -> Result<ClientConfig, TransportError> {
+    ensure_crypto_provider();
     let cert_path = required_path("STUDWORKS_TLS_SERVER_CERT_DER")?;
     let trusted_cert = CertificateDer::from(fs::read(cert_path)?);
     let mut roots = rustls::RootCertStore::empty();

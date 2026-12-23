@@ -1,4 +1,4 @@
-//! Classic Roblox-style HUD: health bar + backpack icon.
+//! Classic Studworks HUD: health bar + backpack icon.
 //!
 //! Assets under `content/textures/ui/`:
 //!   Health-BKG-Left-Cap.png, Health-BKG-Center.png, Health-BKG-Right-Cap.png
@@ -243,7 +243,13 @@ impl Hud {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: Default::default(),
             multiview: None,
         });

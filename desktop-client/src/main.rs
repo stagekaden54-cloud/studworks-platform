@@ -1,6 +1,7 @@
 //! Studworks desktop client entry point.
 //! Run from the repository root so content assets can be located.
-//! Default: windowed. `--headless` / `--join` are available for smoke tests.
+//! Default: windowed demo. `--join` opens a networked play window.
+//! `--headless` and `--join-smoke` remain available for smoke tests.
 
 mod net_join;
 
@@ -57,9 +58,14 @@ fn main() {
             let username = args.next().unwrap_or_else(|| "Player".into());
             net_join::run_join(&addr, &username);
         }
+        Some("--join-smoke") => {
+            let addr = args.next().unwrap_or_else(|| "127.0.0.1:7777".into());
+            let username = args.next().unwrap_or_else(|| "Player".into());
+            net_join::run_join_smoke(&addr, &username);
+        }
         Some(other) => {
             eprintln!(
-                "unknown flag {other}; use (default windowed) | --headless | --join [host:port] [name]"
+                "unknown flag {other}; use (default windowed) | --headless | --join [host:port] [name] | --join-smoke [host:port] [name]"
             );
             std::process::exit(2);
         }

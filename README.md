@@ -331,7 +331,7 @@ This section tracks what is present in the consolidated source repository, not m
 - [x] Rust engine workspace source copied into this repository from [`stagekaden54-cloud/studworks`](https://github.com/stagekaden54-cloud/studworks).
 - [x] Engine source tree includes its Cargo workspace, package manifests, source modules, tests, CI workflow, security notes, and original content assets.
 - [x] Original engine build and setup notes preserved in [`ENGINE_README.md`](ENGINE_README.md).
-- [ ] Migration pull request reviewed and merged into `main`.
+- [x] Migration pull request reviewed and merged into `main`.
 
 ### Implemented engine foundations
 - [x] **Workspace/build configuration:** root Cargo workspace and crate manifests.
@@ -342,6 +342,7 @@ This section tracks what is present in the consolidated source repository, not m
 - [x] **Networking transport:** QUIC transport and TLS configuration.
 - [x] **Dedicated game server foundation:** server executable, session handling, and network loop; graphics/window rendering is not initialized by the server.
 - [x] **Desktop client foundation:** client executable, command-line options, and server joining.
+- [x] **Windowed networked play:** `--join` opens a play window, WASD/Space send movement input, and the renderer draws server-authoritative character positions.
 - [x] **Rendering foundation:** wgpu-based window/render loop, mesh support, and HUD module.
 - [x] **Luau runtime foundation:** embedded Luau VM, sandbox mode, source-size limit, memory limit, execution-work limit, and captured script output.
 - [x] **Windows executable CI:** automated Windows x64 release builds for `studWorks.exe` and `studWorksServer.exe`, with build artifacts.
@@ -367,6 +368,7 @@ This section tracks what is present in the consolidated source repository, not m
 - The merged engine baseline previously passed the repository's Linux format/test/lint checks and Windows x64 executable build in GitHub Actions.
 - The current unmerged Luau engine-bindings branch builds the Windows executables, but its latest Linux quality job failed at `cargo fmt --check`. Therefore those bindings are intentionally not marked complete.
 - Re-run the target repository's CI after this migration. A successful file transfer alone is not a test or release verification.
+- Windowed networked play was verified locally on Windows: `--join` opened the play window, WASD/Space moved and jumped the local character from server transforms, a second client saw the first character in the world snapshot, and disconnect cleanup removed the leaving player. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
 
 ### Update policy
 Whenever an engine or platform feature is implemented, update this entire checklist in the same change: add the new capability, reassess related unchecked items, preserve the distinction between implemented foundations and production-ready features, and record the relevant test/build verification. Do not check off planned, scaffold-only, unmerged, or unverified work.

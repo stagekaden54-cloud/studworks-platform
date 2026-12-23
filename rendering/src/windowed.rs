@@ -1,9 +1,10 @@
-//! Windowed client: day/night sky tint, textured/solid ground, lit R6/cube avatar, HUD, look.
+//! Windowed client: day/night sky tint, textured/solid ground, lit avatar, HUD, look.
 //! Full long-form renderer is in git history (f532475 on the 2016 rewrite branch);
 //! this is a compact restore that compiles and runs without multi-file includes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::hud::Hud;
@@ -12,11 +13,132 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use winit::{
     dpi::LogicalSize,
-    event::{Event, KeyEvent, WindowEvent},
+    event::{ElementState, Event, KeyEvent, WindowEvent},
     event_loop::EventLoop,
     keyboard::{KeyCode, PhysicalKey},
     window::WindowBuilder,
 };
+
+/// One character the play window should draw from server-authoritative state.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayCharacter {
+    pub position: [f32; 3],
+    pub is_local: bool,
+}
+
+/// Latest local movement request collected from the play window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlayControls {
+    pub move_x: f32,
+    pub move_z: f32,
+    pub jump: bool,
+}
+
+struct PlayInner {
+    characters: Vec<PlayCharacter>,
+    controls: PlayControls,
+    status: String,
+    jump_held: bool,
+}
+
+/// Shared state between the network thread and the windowed play loop.
+pub struct PlayBridge {
+    inner: Mutex<PlayInner>,
+}
+
+impl PlayBridge {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(PlayInner {
+                characters: Vec::new(),
+                controls: PlayControls::default(),
+                status: "Connecting".to_owned(),
+                jump_held: false,
+            }),
+        }
+    }
+
+    pub fn set_characters(&self, characters: Vec<PlayCharacter>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.characters = characters;
+        }
+    }
+
+    pub fn set_status(&self, status: impl Into<String>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.status = status.into();
+        }
+    }
+
+    pub fn status(&self) -> String {
+        self.inner
+            .lock()
+            .map(|inner| inner.status.clone())
+            .unwrap_or_else(|_| "Play state unavailable".to_owned())
+    }
+
+    pub fn characters(&self) -> Vec<PlayCharacter> {
+        self.inner
+            .lock()
+            .map(|inner| inner.characters.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn take_controls(&self) -> PlayControls {
+        let Ok(mut inner) = self.inner.lock() else {
+            return PlayControls::default();
+        };
+        let controls = inner.controls;
+        inner.controls.jump = false;
+        controls
+    }
+
+    fn set_move(&self, move_x: f32, move_z: f32) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.controls.move_x = move_x;
+            inner.controls.move_z = move_z;
+        }
+    }
+
+    fn set_jump_held(&self, held: bool) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if held && !inner.jump_held {
+                inner.controls.jump = true;
+            }
+            inner.jump_held = held;
+        }
+    }
+}
+
+impl Default for PlayBridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Convert held WASD keys into clamped movement axes.
+pub fn movement_from_keys(forward: bool, back: bool, left: bool, right: bool) -> (f32, f32) {
+    let mut move_x: f32 = 0.0;
+    let mut move_z: f32 = 0.0;
+    if right {
+        move_x += 1.0;
+    }
+    if left {
+        move_x -= 1.0;
+    }
+    if back {
+        move_z += 1.0;
+    }
+    if forward {
+        move_z -= 1.0;
+    }
+    let length = (move_x * move_x + move_z * move_z).sqrt();
+    if length > 1.0 {
+        move_x /= length;
+        move_z /= length;
+    }
+    (move_x, move_z)
+}
 
 const SKY_WGSL: &str = r#"
 struct U { view_proj: mat4x4<f32>, tint: vec4<f32> };
@@ -259,12 +381,17 @@ struct App {
     ground_ub: wgpu::Buffer,
     ground_bg: wgpu::BindGroup,
     lit_pipe: wgpu::RenderPipeline,
+    lit_layout: wgpu::BindGroupLayout,
+    head_mesh: LoadedMesh,
+    torso_mesh: LoadedMesh,
     avatar: Vec<MeshGpu>,
     hud: Hud,
     yaw: f32,
     pitch: f32,
     time: f32,
     last: Instant,
+    play: Option<Arc<PlayBridge>>,
+    held_keys: HashSet<KeyCode>,
 }
 
 impl App {
@@ -287,7 +414,7 @@ impl App {
             .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    async fn new(window: Arc<winit::window::Window>) -> Self {
+    async fn new(window: Arc<winit::window::Window>, play: Option<Arc<PlayBridge>>) -> Self {
         let size = window.inner_size();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -352,7 +479,8 @@ impl App {
                          vstride: u64,
                          attrs: &[wgpu::VertexAttribute],
                          label: &str,
-                         depth: bool| {
+                         depth_compare: Option<wgpu::CompareFunction>,
+                         depth_write: bool| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(shader_src.into()),
@@ -388,17 +516,13 @@ impl App {
                     cull_mode: None,
                     ..Default::default()
                 },
-                depth_stencil: if depth {
-                    Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: true,
-                        depth_compare: wgpu::CompareFunction::Less,
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    })
-                } else {
-                    None
-                },
+                depth_stencil: depth_compare.map(|compare| wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: depth_write,
+                    depth_compare: compare,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
                 multisample: Default::default(),
                 multiview: None,
             })
@@ -409,6 +533,7 @@ impl App {
             12,
             &wgpu::vertex_attr_array![0 => Float32x3],
             "sky",
+            Some(wgpu::CompareFunction::Always),
             false,
         );
         let ground_pipe = make_pipe(
@@ -416,6 +541,7 @@ impl App {
             20,
             &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
             "ground",
+            Some(wgpu::CompareFunction::Less),
             true,
         );
         let lit_pipe = make_pipe(
@@ -423,6 +549,7 @@ impl App {
             24,
             &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
             "lit",
+            Some(wgpu::CompareFunction::Less),
             true,
         );
 
@@ -449,7 +576,9 @@ impl App {
             }],
         });
 
-        let s = 40.0f32;
+        // Match the server physics ground (half-extent 200) so walking stays on the visible plane.
+        let s = 200.0f32;
+        let tiles = 40.0f32;
         let ground = [
             MeshVertex {
                 position: [-s, 0.0, -s],
@@ -457,11 +586,11 @@ impl App {
             },
             MeshVertex {
                 position: [s, 0.0, -s],
-                uv: [8.0, 0.0],
+                uv: [tiles, 0.0],
             },
             MeshVertex {
                 position: [s, 0.0, s],
-                uv: [8.0, 8.0],
+                uv: [tiles, tiles],
             },
             MeshVertex {
                 position: [-s, 0.0, -s],
@@ -469,11 +598,11 @@ impl App {
             },
             MeshVertex {
                 position: [s, 0.0, s],
-                uv: [8.0, 8.0],
+                uv: [tiles, tiles],
             },
             MeshVertex {
                 position: [-s, 0.0, s],
-                uv: [0.0, 8.0],
+                uv: [0.0, tiles],
             },
         ];
         let ground_vb = device.create_buffer(&wgpu::BufferDescriptor {
@@ -498,31 +627,37 @@ impl App {
             }],
         });
 
-        let mut avatar = Vec::new();
-        let parts: &[(&str, [f32; 4], Mat4)] = &[
-            (
-                "head",
-                [1.0, 0.85, 0.7, 1.0],
-                Mat4::from_translation(Vec3::new(0.0, 5.0, 0.0))
-                    * Mat4::from_scale(Vec3::splat(1.0)),
-            ),
-            (
-                "torso",
-                [0.2, 0.55, 0.9, 1.0],
-                Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))
-                    * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)),
-            ),
-        ];
-        for (name, color, model) in parts {
-            let mesh = content
+        let load_avatar_mesh = |name: &str| {
+            content
                 .as_ref()
                 .and_then(|c| {
                     let p = c.join(format!("avatar/{name}.mesh"));
                     load_mesh_file(&p).ok()
                 })
-                .unwrap_or_else(unit_cube);
+                .unwrap_or_else(unit_cube)
+        };
+        let head_mesh = load_avatar_mesh("head");
+        let torso_mesh = load_avatar_mesh("torso");
+        let mut avatar = Vec::new();
+        if play.is_none() {
             avatar.push(upload_mesh(
-                &device, &queue, &ub_layout, &mesh, *color, *model, name,
+                &device,
+                &queue,
+                &ub_layout,
+                &head_mesh,
+                [1.0, 0.85, 0.7, 1.0],
+                Mat4::from_translation(Vec3::new(0.0, 5.0, 0.0)),
+                "head",
+            ));
+            avatar.push(upload_mesh(
+                &device,
+                &queue,
+                &ub_layout,
+                &torso_mesh,
+                [0.2, 0.55, 0.9, 1.0],
+                Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))
+                    * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)),
+                "torso",
             ));
         }
 
@@ -547,13 +682,90 @@ impl App {
             ground_ub,
             ground_bg,
             lit_pipe,
+            lit_layout: ub_layout,
+            head_mesh,
+            torso_mesh,
             avatar,
             hud,
             yaw: 0.0,
             pitch: -0.25,
             time: 0.35,
             last: Instant::now(),
+            play,
+            held_keys: HashSet::new(),
         }
+    }
+
+    fn sync_play_avatars(&mut self) {
+        let Some(play) = self.play.as_ref() else {
+            return;
+        };
+        let characters = play.characters();
+        let needed = characters.len() * 2;
+        while self.avatar.len() < needed {
+            let index = self.avatar.len();
+            let is_head = index % 2 == 0;
+            let mesh = if is_head {
+                self.head_mesh.clone()
+            } else {
+                self.torso_mesh.clone()
+            };
+            self.avatar.push(upload_mesh(
+                &self.device,
+                &self.queue,
+                &self.lit_layout,
+                &mesh,
+                [1.0, 1.0, 1.0, 1.0],
+                Mat4::IDENTITY,
+                if is_head { "play-head" } else { "play-torso" },
+            ));
+        }
+        self.avatar.truncate(needed);
+
+        for (index, character) in characters.iter().enumerate() {
+            let origin = Vec3::from_array(character.position);
+            let torso_color = if character.is_local {
+                [0.2, 0.55, 0.9, 1.0]
+            } else {
+                [0.25, 0.7, 0.35, 1.0]
+            };
+            if let Some(head) = self.avatar.get_mut(index * 2) {
+                head.color = [1.0, 0.85, 0.7, 1.0];
+                head.model = Mat4::from_translation(origin + Vec3::new(0.0, 2.0, 0.0));
+            }
+            if let Some(torso) = self.avatar.get_mut(index * 2 + 1) {
+                torso.color = torso_color;
+                torso.model =
+                    Mat4::from_translation(origin) * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
+            }
+        }
+    }
+
+    fn camera_focus(&self) -> Vec3 {
+        if let Some(play) = self.play.as_ref() {
+            if let Some(local) = play
+                .characters()
+                .into_iter()
+                .find(|character| character.is_local)
+            {
+                return Vec3::from_array(local.position);
+            }
+        }
+        Vec3::new(0.0, 3.0, 0.0)
+    }
+
+    fn apply_held_movement(&self) {
+        let Some(play) = self.play.as_ref() else {
+            return;
+        };
+        let (move_x, move_z) = movement_from_keys(
+            self.held_keys.contains(&KeyCode::KeyW),
+            self.held_keys.contains(&KeyCode::KeyS),
+            self.held_keys.contains(&KeyCode::KeyA),
+            self.held_keys.contains(&KeyCode::KeyD),
+        );
+        play.set_move(move_x, move_z);
+        play.set_jump_held(self.held_keys.contains(&KeyCode::Space));
     }
 
     fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
@@ -574,17 +786,19 @@ impl App {
         let tint = sky_tint(self.time);
         let light = sun_dir(self.time);
 
+        self.sync_play_avatars();
+        let focus = self.camera_focus();
         let eye = Vec3::new(
-            self.yaw.sin() * 12.0,
-            6.0 + self.pitch * 4.0,
-            self.yaw.cos() * 12.0,
+            focus.x + self.yaw.sin() * 12.0,
+            focus.y + 3.0 + self.pitch * 4.0,
+            focus.z + self.yaw.cos() * 12.0,
         );
-        let view = Mat4::look_at_rh(eye, Vec3::new(0.0, 3.0, 0.0), Vec3::Y);
+        let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
         let proj = Mat4::perspective_rh(
             50f32.to_radians(),
             self.config.width as f32 / self.config.height as f32,
             0.1,
-            200.0,
+            800.0,
         );
         let vp = proj * view;
         let (_, view_rotation, _) = view.to_scale_rotation_translation();
@@ -677,17 +891,17 @@ impl App {
     }
 }
 
-pub fn run_windowed() {
+fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let event_loop = EventLoop::new().expect("event loop");
     let window = Arc::new(
         WindowBuilder::new()
-            .with_title("Studworks")
+            .with_title(title)
             .with_inner_size(LogicalSize::new(1280, 720))
             .build(&event_loop)
             .expect("window"),
     );
-    let mut app = pollster::block_on(App::new(window.clone()));
+    let mut app = pollster::block_on(App::new(window.clone(), play.clone()));
     event_loop
         .run(move |event, elwt| match event {
             Event::WindowEvent { event, .. } => match event {
@@ -697,28 +911,67 @@ pub fn run_windowed() {
                     event:
                         KeyEvent {
                             physical_key: PhysicalKey::Code(code),
-                            state: winit::event::ElementState::Pressed,
+                            state,
                             ..
                         },
                     ..
-                } => match code {
-                    KeyCode::Escape => elwt.exit(),
-                    KeyCode::ArrowLeft => app.yaw += 0.05,
-                    KeyCode::ArrowRight => app.yaw -= 0.05,
-                    KeyCode::ArrowUp => app.pitch = (app.pitch + 0.04).clamp(-1.4, 1.4),
-                    KeyCode::ArrowDown => app.pitch = (app.pitch - 0.04).clamp(-1.4, 1.4),
-                    _ => {}
-                },
-                WindowEvent::RedrawRequested => match app.render() {
-                    Ok(()) => {}
-                    Err(wgpu::SurfaceError::Lost) => app.resize(app.size),
-                    Err(wgpu::SurfaceError::OutOfMemory) => elwt.exit(),
-                    Err(e) => log::error!("{e:?}"),
-                },
+                } => {
+                    match state {
+                        ElementState::Pressed => {
+                            app.held_keys.insert(code);
+                            match code {
+                                KeyCode::Escape => elwt.exit(),
+                                KeyCode::ArrowLeft => app.yaw += 0.05,
+                                KeyCode::ArrowRight => app.yaw -= 0.05,
+                                KeyCode::ArrowUp => app.pitch = (app.pitch + 0.04).clamp(-1.4, 1.4),
+                                KeyCode::ArrowDown => {
+                                    app.pitch = (app.pitch - 0.04).clamp(-1.4, 1.4)
+                                }
+                                _ => {}
+                            }
+                        }
+                        ElementState::Released => {
+                            app.held_keys.remove(&code);
+                        }
+                    }
+                    app.apply_held_movement();
+                }
+                WindowEvent::RedrawRequested => {
+                    if let Some(play) = play.as_ref() {
+                        window.set_title(&format!("Studworks — {}", play.status()));
+                    }
+                    match app.render() {
+                        Ok(()) => {}
+                        Err(wgpu::SurfaceError::Lost) => app.resize(app.size),
+                        Err(wgpu::SurfaceError::OutOfMemory) => elwt.exit(),
+                        Err(e) => log::error!("{e:?}"),
+                    }
+                }
                 _ => {}
             },
             Event::AboutToWait => window.request_redraw(),
             _ => {}
         })
         .expect("run");
+}
+
+pub fn run_windowed() {
+    run_window("Studworks", None);
+}
+
+pub fn run_windowed_play(play: Arc<PlayBridge>) {
+    run_window("Studworks", Some(play));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::movement_from_keys;
+
+    #[test]
+    fn wasd_maps_to_clamped_axes() {
+        assert_eq!(movement_from_keys(true, false, false, false), (0.0, -1.0));
+        assert_eq!(movement_from_keys(false, false, false, true), (1.0, 0.0));
+        let (x, z) = movement_from_keys(true, false, false, true);
+        assert!((x * x + z * z - 1.0).abs() < 1e-5);
+    }
 }
