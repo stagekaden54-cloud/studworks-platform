@@ -320,3 +320,53 @@
 * **Official Channels:** Do not use official Studworks channels, badges, or platform announcements for partisan campaigning or endorsements. Ordinary discussion may be permitted where it follows the same rules on harassment, threats, discrimination, and spam.
 * **No Belief Tests:** Do not require players, creators, contributors, or staff to adopt a particular political affiliation or personal belief.
 * **Accountability:** Publish clear rules, moderation explanations, conflict-of-interest expectations, staff permissions, and appeal procedures. Keep private personal information separate from public company communications while meeting applicable legal and business disclosure obligations.
+
+---
+
+## 20. Implemented Source Code & Project Completion Checklist
+
+This section tracks what is present in the consolidated source repository, not merely what is planned in this blueprint. A checked item means the corresponding foundation is implemented in source and has passed the applicable verification recorded below. It does **not** mean the feature is production-complete or released.
+
+### Repository consolidation
+- [x] Rust engine workspace source copied into this repository from [`stagekaden54-cloud/studworks`](https://github.com/stagekaden54-cloud/studworks).
+- [x] Engine source tree includes its Cargo workspace, package manifests, source modules, tests, CI workflow, security notes, and original content assets.
+- [x] Original engine build and setup notes preserved in [`ENGINE_README.md`](ENGINE_README.md).
+- [ ] Migration pull request reviewed and merged into `main`.
+
+### Implemented engine foundations
+- [x] **Workspace/build configuration:** root Cargo workspace and crate manifests.
+- [x] **Engine core:** world storage, parts, transforms, entity/world operations, and transform tests.
+- [x] **Physics foundation:** Rapier3D integration crate.
+- [x] **Player system foundation:** player identity and character lifecycle logic.
+- [x] **Networking protocol:** message definitions, protocol codec, and session/protocol foundation.
+- [x] **Networking transport:** QUIC transport and TLS configuration.
+- [x] **Dedicated game server foundation:** server executable, session handling, and network loop; graphics/window rendering is not initialized by the server.
+- [x] **Desktop client foundation:** client executable, command-line options, and server joining.
+- [x] **Rendering foundation:** wgpu-based window/render loop, mesh support, and HUD module.
+- [x] **Luau runtime foundation:** embedded Luau VM, sandbox mode, source-size limit, memory limit, execution-work limit, and captured script output.
+- [x] **Windows executable CI:** automated Windows x64 release builds for `studWorks.exe` and `studWorksServer.exe`, with build artifacts.
+- [x] **Linux quality-check workflow:** formatting, tests, and Clippy checks are configured; the merged baseline passed these checks.
+- [x] **Original content files:** Studworks avatar mesh files and UI texture assets are included.
+
+### Present but still scaffolding / not complete
+- [ ] **Audio:** crate exists, but full engine audio features are not implemented.
+- [ ] **Asset pipeline:** crate exists, but full import, validation, conversion, and packaging pipeline is not implemented.
+- [ ] **Full Studworks Studio editor:** not implemented in this source tree.
+- [ ] **Platform website and production backend:** described in this blueprint; not implemented by the copied engine source.
+- [ ] **Production account system and signed launch tickets:** not implemented; the current shared private-server join token is an interim access gate.
+- [ ] **Production-ready multiplayer authority, persistence, moderation, economy, and live operations:** not complete.
+- [ ] **Production packaging, signing, auto-update, and release distribution:** not complete.
+- [ ] **iOS, Android, Xbox, PlayStation, macOS, Linux release support:** not verified as shippable builds.
+- [ ] **Production performance, security, compatibility, and scale certification:** not complete.
+
+### Pending work (not counted as complete)
+- [ ] Permission-checked Luau `workspace` engine bindings from [PR #6](https://github.com/stagekaden54-cloud/studworks/pull/6). This change is still unmerged and its latest CI formatting check failed; it must be corrected and verified before it is included in the completed checklist.
+- [ ] Replace direct script-side shared-world mutation with a server-authoritative command/transaction boundary before production use.
+
+### Verification record
+- The merged engine baseline previously passed the repository's Linux format/test/lint checks and Windows x64 executable build in GitHub Actions.
+- The current unmerged Luau engine-bindings branch builds the Windows executables, but its latest Linux quality job failed at `cargo fmt --check`. Therefore those bindings are intentionally not marked complete.
+- Re-run the target repository's CI after this migration. A successful file transfer alone is not a test or release verification.
+
+### Update policy
+Whenever an engine or platform feature is implemented, update this entire checklist in the same change: add the new capability, reassess related unchecked items, preserve the distinction between implemented foundations and production-ready features, and record the relevant test/build verification. Do not check off planned, scaffold-only, unmerged, or unverified work.
