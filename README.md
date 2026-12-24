@@ -1,5 +1,82 @@
 # studworks-platform
+
 # STUDWORKS — Master Platform & Engine Blueprint (`STUDWORKS_BLUEPRINT.md`)
+
+The Studworks Engine is a copyrighted proprietary C++ engine. All rights reserved.
+
+## C++ engine
+
+Studworks is now developed as a native C++ application. Rust is no longer the primary language. The previous Rust workspace remains in the repository as legacy source until every remaining client path has been retired.
+
+### Architecture
+
+| Module | Path | Responsibility |
+|---|---|---|
+| Core | `src/core` | World, parts, transforms, Classic rig, scenes, chat filter |
+| Physics | `src/physics` | Character motion, ground, scenery collision, line of sight |
+| Player | `src/player` | Player identity, health, spawn lifecycle |
+| Protocol | `src/protocol` | Session authority, interest, rate limits, JSON frames |
+| Rendering | `src/rendering` | OpenGL 3.3 renderer, HUD, camera |
+| Platform | `src/platform` | SDL2 window, events, fullscreen, focus |
+| Input | `src/input` | SDL2 keyboard and mouse state |
+| Audio | `src/audio` | FMOD Core playback, generated SFX, music, volume |
+| Networking | `src/networking` | WinHTTP/WinINet HTTP client and game sockets |
+| Resources | `src/resources` | Mesh, OBJ, image, and glTF import |
+| Application | `src/application` | `Studworks.exe` and `StudworksServer.exe` |
+
+### Dependencies
+
+- C++17 and CMake
+- SDL2 for windowing and input
+- OpenGL 3.3 through a Studworks function loader
+- FMOD Core, loaded at runtime from the official FMOD Engine SDK (`fmod.dll`)
+- WinHTTP for HTTP/HTTPS, with WinINet as a GET fallback
+- stb_image for PNG and JPEG decode
+
+FMOD is proprietary. Download it from [https://www.fmod.com/download](https://www.fmod.com/download). This repository does not redistribute the FMOD SDK. Games may ship `fmod.dll` beside `Studworks.exe`.
+
+DirectInput 8 is not used as a second input path. SDL2 already provides the keyboard and mouse implementation required by the current client.
+
+### Build
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+Windows x64 Release output:
+
+- `build/Release/Studworks.exe`
+- `build/Release/StudworksServer.exe`
+- `build/Release/SDL2.dll`
+- `build/Release/content/`
+
+Run the local play client from the repository root, or from a folder that contains `content/`:
+
+```bash
+Studworks.exe
+Studworks.exe --headless
+StudworksServer.exe 0.0.0.0:7777
+Studworks.exe --join 127.0.0.1:7777 Player
+```
+
+`STUDWORKS_JOIN_TOKEN` must be set for networked join. Place `fmod.dll` next to `Studworks.exe` for audio.
+
+### Windows compatibility
+
+The Release workflow builds and tests on current Windows x64 GitHub runners, which represent Windows 10/11-class hosts. Windows 7 is a compatibility goal only. It is not claimed as supported until the application and its dependencies are built and tested on a Windows 7-compatible configuration.
+
+### Graphics
+
+The renderer creates an OpenGL 3.3 core context through SDL2, compiles GLSL shaders, and draws the sky, studded baseplate, scenery, Classic body, and HUD. Depth testing, blending, viewport resize, and resource cleanup are handled by the rendering module. Gameplay and networking do not call OpenGL directly.
+
+### Networking
+
+This repository does not contain the platform HTTP backend, so the client does not invent account or catalog endpoints. `HttpClient` can issue HTTP and HTTPS requests with timeouts when a real URL is supplied. Game sessions use the existing join-token authority model over length-prefixed JSON frames. The previous QUIC/bincode transport belonged to the Rust server and is not part of the C++ build.
+
+### Status
+
+See the checklist in section 20 and [MIGRATION_PLAN.md](MIGRATION_PLAN.md). Verification notes are in [VERIFICATION.md](VERIFICATION.md).
 
 > **Core Mission:** Build an independently developed, privacy-conscious multiplayer 3D sandbox platform and creation engine inspired by the colorful, block-based game aesthetic of the mid-2010s. Studworks is designed as a free-to-play platform with optional purchases, original technology and assets, broad device support, creator tools, and server-authoritative security.
 
@@ -34,19 +111,19 @@
 
 ## 3. Proprietary Studworks Engine & Client Architecture
 
-* **Engine Ownership:** Studworks will develop and own its own engine, primarily in **Rust**. The Studworks Engine is the planned runtime, renderer, scene/world system, asset pipeline, scripting integration, and platform abstraction layer. External libraries may be evaluated as replaceable components; they do not replace the Studworks Engine or define the platform's identity.
+* **Engine Ownership:** Studworks develops and owns its own engine in **C++**. The Studworks Engine is the copyrighted proprietary runtime, renderer, scene/world system, asset pipeline, scripting integration, and platform abstraction layer. External libraries such as SDL2, OpenGL, and FMOD are replaceable components; they do not replace the Studworks Engine or define the platform's identity.
 * **Shared Engine Core:** Common systems include the scene graph/world model, entity and component systems, resource and asset management, animation, audio, input, physics integration, networking, UI framework, scripting bridge, profiling, and diagnostics.
 * **Rendering Architecture:** All engine systems call a Studworks-owned **Renderer API**. The API separates engine-facing rendering concepts from platform-specific graphics implementations:
-  * **PC:** Evaluate Rust-native **wgpu** or a C/C++ renderer such as **bgfx** as candidate backends. Treat these as replaceable implementation choices, not as the Studworks Engine itself.
+  * **PC:** The Windows client renders exclusively with OpenGL. Direct3D 9 and D3DX9 are not used.
   * **Xbox Series X|S:** Implement a platform backend using Microsoft's authorized Xbox development environment and graphics interfaces after approval and access to the relevant GDK.
   * **PlayStation 5:** Implement a platform backend using Sony's authorized PlayStation development environment and graphics interfaces after PlayStation Partners approval and access to the relevant SDK.
   * **Important platform boundary:** Public support for Vulkan, Direct3D, or Metal does not prove that a library supports PS5 or Xbox Series X|S. Do not claim console compatibility until it has been verified with the official SDKs and platform-holder requirements.
-* **Rust Interoperability:** Prefer Rust for engine systems. Where a selected graphics backend is not Rust-native, isolate its C/C++ interface behind a narrow, audited FFI layer. Keep platform SDK code in private platform-specific modules and do not expose proprietary SDK headers or binaries in public source distributions.
+* **Native C++ systems:** Engine systems are implemented in C++. Platform SDK code stays in private platform modules. Proprietary SDK headers and binaries, including the FMOD SDK, are not redistributed as public source.
 * **Scene & Content Model:** Define a native Studworks scene format and asset pipeline. Importers may be added for documented, user-authorized interchange formats, but imported scripts must never execute automatically and imported content must pass validation before use.
-* **Creator Scripting:** Embed the open-source **Luau** runtime through a carefully maintained Rust integration. Define Studworks-owned scripting APIs and capability boundaries. Keep compilation and publishing responsibilities explicit; bytecode encryption or opcode variation may raise reverse-engineering costs but must never be treated as a security boundary.
+* **Creator Scripting:** Embed the open-source **Luau** runtime through a C++ integration. Define Studworks-owned scripting APIs and capability boundaries. Keep compilation and publishing responsibilities explicit; bytecode encryption or opcode variation may raise reverse-engineering costs but must never be treated as a security boundary. The C++ Luau host is not complete in this migration.
 * **Physics:** Evaluate Jolt and Rapier against the engine's deterministic, networking, platform, and licensing requirements. Use client prediction for responsiveness and server reconciliation for authoritative outcomes; do not assume that every client-side simulation result is trustworthy.
 * **Character Systems:** Support an original six-part **Studworks Classic** rig and a more articulated **Studworks Advanced** rig. Keep rig definitions, joint layouts, animation retargeting, hitboxes, and creator-facing APIs documented as Studworks formats rather than copying proprietary assets or source code.
-* **Console UI:** Build a shared Rust UI framework with controller-first focus navigation, TV-safe layouts, dynamic button glyphs, accessibility options, and platform-specific integration adapters. Do not depend on Studworks Engine scenes or Studworks Engine-specific UI files.
+* **Console UI:** Build a shared C++ UI framework with controller-first focus navigation, TV-safe layouts, dynamic button glyphs, accessibility options, and platform-specific integration adapters. Do not depend on Studworks Engine scenes or Studworks Engine-specific UI files.
 * **Performance Targets:** Treat 60 FPS as a general desktop/console target and higher refresh rates, including 120 FPS, as optional targets where the device, display, workload, and platform rules allow them. Offer Low, Medium, High, Ultra, and Max quality presets, plus supported per-setting controls. Resolution and frame rate are measured outcomes—not guarantees. Use profiling, frame-time budgets, dynamic resolution where permitted, and platform-specific quality profiles.
 
 ## 4. Studworks Studio (Creator Tools & Opt-In AI)
@@ -325,66 +402,50 @@
 
 ## 20. Implemented Source Code & Project Completion Checklist
 
-This section tracks what is present in the consolidated source repository, not merely what is planned in this blueprint. A checked item means the corresponding foundation is implemented in source and has passed the applicable verification recorded below. It does **not** mean the feature is production-complete or released.
+This section tracks the C++ engine rewrite. A checked item means the corresponding foundation is implemented and has passed the verification recorded below. It does **not** mean the feature is production-complete or released.
 
-### Repository consolidation
-- [x] Rust engine workspace source copied into this repository from [`stagekaden54-cloud/studworks`](https://github.com/stagekaden54-cloud/studworks).
-- [x] Engine source tree includes its Cargo workspace, package manifests, source modules, tests, CI workflow, security notes, and original content assets.
-- [x] Original engine build and setup notes preserved in [`ENGINE_README.md`](ENGINE_README.md).
-- [x] Migration pull request reviewed and merged into `main`.
+### C++ migration
+- [x] Repository inspection and migration plan recorded in [`MIGRATION_PLAN.md`](MIGRATION_PLAN.md).
+- [x] CMake C++17 build producing `Studworks` / `Studworks.exe` and `StudworksServer`.
+- [x] Engine core port: world, parts, transforms, Classic hitboxes, quality presets, Starter Place JSON, scenery, chat filter, and frame profiler.
+- [x] Player identity and character lifecycle port.
+- [x] Session protocol port: join, input, chat, reset, snapshots, roster, interest, and rate limits.
+- [x] C++ character physics replacing Rapier, with the previous walk, jump, gravity, ground, scenery, and line-of-sight rules.
+- [x] OpenGL renderer: sky, studded baseplate, scenery, Classic body animation, third-person camera, and HUD.
+- [x] SDL2 window, resize, keyboard, mouse, wheel, fullscreen toggle, and focus handling.
+- [x] FMOD Core integration for generated jump, footstep, UI, and looping music, with volume, mute, and shutdown.
+- [x] WinHTTP client with HTTPS URL parsing, timeouts, and WinINet GET fallback.
+- [x] Original content assets remain in `content/`.
+- [x] OBJ, PNG, JPEG, mesh v2, and bounded glTF/GLB import with script rejection.
+- [x] Studio headless Starter Place listing.
+- [x] GitHub Actions C++ test job and Windows Release job configured to upload `Studworks.exe`.
 
-### Implemented engine foundations
-- [x] **Workspace/build configuration:** root Cargo workspace and crate manifests.
-- [x] **Engine core:** world storage, parts, transforms, entity/world operations, and transform tests.
-- [x] **Physics foundation:** Rapier3D integration crate.
-- [x] **Player system foundation:** player identity and character lifecycle logic.
-- [x] **Networking protocol:** message definitions, protocol codec, and session/protocol foundation.
-- [x] **Networking transport:** QUIC transport and TLS configuration.
-- [x] **Dedicated game server foundation:** server executable, session handling, and network loop; graphics/window rendering is not initialized by the server.
-- [x] **Desktop client foundation:** client executable, command-line options, and server joining.
-- [x] **Windowed networked play:** `--join` opens a play window, WASD/Space send movement input, and the renderer draws server-authoritative character positions.
-- [x] **Classic play scene:** the play window draws a six-part Studworks Classic body, a studded baseplate, simple scene blocks, and a third-person camera.
-- [x] **Play animation and player list:** Classic bodies swing their arms and legs while walking and raise their arms while jumping. A black S button opens a player list of usernames, and Windows players show a platform badge after the name. The server accepts a known platform at join and replicates that validated value. More platform badges can be added later.
-- [x] **Mouse camera and play scene look:** the pointer stays visible, right-drag orbits the camera, the wheel zooms, and WASD follows the camera. The play scene uses a bright studded baseplate, a blue sky with clouds, block trees, simple buildings, and block character heads. The camera stays above the ground and pulls in when scenery blocks the view. Players spawn apart from each other, including later joins while earlier players are still connected.
-- [x] **Rendering foundation:** wgpu-based window/render loop, mesh support, and HUD module.
-- [x] **Luau runtime foundation:** embedded Luau VM, sandbox mode, source-size limit, memory limit, execution-work limit, and captured script output.
-- [x] **Windows executable CI:** automated Windows x64 release builds for `studWorks.exe` and `studWorksServer.exe`, with build artifacts.
-- [x] **Linux quality-check workflow:** formatting, tests, and Clippy checks are configured; the merged baseline passed these checks.
-- [x] **Original content files:** Studworks avatar mesh files and UI texture assets are included.
-- [x] **Classic rig, hitboxes, quality presets, diagnostics, and native scene format:** engine-core now owns Classic proportions, standing hitboxes, quality/FPS helpers, a rolling frame profiler, and the versioned Starter Place scene.
-- [x] **Audio foundation:** Kira-backed mixer with generated jump, footstep, and UI sounds, volume/mute controls, and a silent fallback for tests and hosts without a device.
-- [x] **Asset pipeline foundation:** GLB/glTF, OBJ, PNG, JPEG, and WebP import with size, triangle, and texture budgets. Imported scripts are rejected and never executed.
-- [x] **Permission-checked Luau workspace bindings:** scripts can read `workspace` by default. Mutations enqueue server-authoritative commands that the host applies after validation.
-- [x] **Play HUD, chat, and reset:** the S menu has Players, Settings, and Controls tabs. Slash opens chat. The server filters chat and replicates the masked text. Reset returns the character to spawn. Windows and iOS roster badges are shown from the platform the server accepted.
-- [x] **Interest and hitbox checks:** character transforms are withheld when scenery blocks line of sight. Physics exposes Classic hitbox overlap tests.
-- [x] **Studio foundation:** `studWorksStudio --headless` loads the Starter Place, prints Explorer entries, and runs a read-only Luau boot script. The default launch opens the windowed Starter Place view.
-- [x] **iOS player client foundation:** `StudworksPlayer` builds for the iOS simulator and device. The simulator launch showed the Classic play scene, touch Jump control, and backpack icon.
-- [x] **Windows and iOS client compile path:** local Windows x64 GNU builds produced `studWorks.exe`, and local iOS builds produced simulator and device `StudworksPlayer` binaries. CI is configured to build the Windows MSVC client and the iOS client. Other platform clients were not compiled.
+### Implemented but not fully verified on Windows hardware
+- [ ] **Windows windowed play on a real Windows desktop:** `Studworks.exe` was cross-compiled locally and the Windows CI job is configured, but this agent host is macOS. Windowed OpenGL startup was verified on macOS.
+- [ ] **FMOD audible playback:** the FMOD loader and generated sounds are implemented. This host did not have the official FMOD runtime, so device playback fell back to the silent mixer.
+- [x] **MSVC Release CI artifact:** GitHub Actions built `Studworks.exe` on `windows-latest`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
 
-### Present but still scaffolding / not complete
-- [ ] **Full Studworks Studio editor:** the Studio foundation loads the Starter Place, but the ribbon, dockable panels, and editing tools are not complete.
-- [ ] **Platform website and production backend:** described in this blueprint; not implemented by the copied engine source.
-- [ ] **Production account system and signed launch tickets:** not implemented; the current shared private-server join token is an interim access gate.
-- [ ] **Production-ready multiplayer authority, persistence, moderation, economy, and live operations:** not complete.
-- [ ] **Production packaging, signing, auto-update, and release distribution:** not complete.
-- [ ] **Android, Xbox, PlayStation, macOS, Linux release support:** not verified as shippable builds. Official client compiles in this change are Windows and iOS only.
-- [ ] **Production performance, security, compatibility, and scale certification:** not complete.
-- [ ] **iOS App Store packaging, signing, and App Attest:** the simulator client runs, but store signing and attestation are not complete.
-- [ ] **iOS device audio output:** the iOS client currently keeps the silent mixer so CoreAudio does not deadlock during scene startup.
-
-### Pending work (not counted as complete)
-- [x] Permission-checked Luau `workspace` engine bindings, rewritten here with a command queue instead of direct world mutation.
-- [x] Replace direct script-side shared-world mutation with a server-authoritative command/transaction boundary.
+### Present but still incomplete
+- [ ] **TLS for C++ game sockets:** the C++ server currently uses TCP plus the shared join token. The previous QUIC/TLS transport is not part of the C++ build.
+- [ ] **C++ Luau runtime and permission-checked workspace bindings.**
+- [ ] **WebP decode.**
+- [ ] **iOS C++ client.** The legacy Rust iOS client remains in the tree.
+- [ ] **Full Studworks Studio editor.**
+- [ ] **Platform website and production backend.**
+- [ ] **Production account system and signed launch tickets.**
+- [ ] **Windows 7 compatibility certification.**
+- [ ] **Production packaging, signing, auto-update, and release distribution.**
 
 ### Verification record
-- The merged engine baseline previously passed the repository's Linux format/test/lint checks and Windows x64 executable build in GitHub Actions.
-- The current unmerged Luau engine-bindings branch builds the Windows executables, but its latest Linux quality job failed at `cargo fmt --check`. Therefore those bindings are intentionally not marked complete.
-- Re-run the target repository's CI after this migration. A successful file transfer alone is not a test or release verification.
-- Windowed networked play was verified locally on Windows: `--join` opened the play window, WASD/Space moved and jumped the local character from server transforms, a second client saw the first character in the world snapshot, and disconnect cleanup removed the leaving player. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
-- The classic play scene was verified locally on Windows: the play window showed a six-part body with head, torso, arms, and legs on a studded baseplate, and WASD still moved the character. Rendering tests, workspace tests, Clippy, and formatting checks passed locally.
-- Play animation and the player list were verified locally on Windows: walking swung the arms and legs, jumping raised the arms, the black S button opened and closed the player list, and two Windows clients appeared as SecondPlayer and WindowPlayer with a platform badge after each name. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
-- Mouse camera and the play scene look were verified locally on Windows: the pointer stayed visible, right-drag orbited the camera, the wheel zoomed, WASD followed the orbited camera, and the scene showed studded ground, clouds, trees, buildings, block heads, and two players standing apart. A pitched-down zoom-out kept the camera above the ground. A protocol test confirmed that a ninth join does not reuse the first player's spawn while that player is still connected. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
-- Engine systems, Windows, and iOS clients were verified locally on macOS: workspace tests, Clippy, and formatting passed; `studWorks.exe` built for Windows x64; `StudworksPlayer` built for the iOS simulator and device; the iOS simulator launched the Classic play scene with the touch Jump control; `studWorks --headless` and `studWorksStudio --headless` completed. Android, Linux, macOS, Xbox, and PlayStation clients were not compiled.
+- macOS CMake Release build produced `Studworks` and `StudworksServer`.
+- `studworks_tests` passed, covering core, physics, protocol, assets, silent audio, URL rejection, camera helpers, and HUD hit testing.
+- `Studworks --headless` and `Studworks --studio-headless` completed.
+- The macOS windowed client stayed running after SDL/OpenGL startup and reported the missing FMOD runtime.
+- `Studworks --http-get http://example.com` returned HTTP 200 on the development host. That request used the POSIX development HTTP path, not WinHTTP.
+- `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after server-authoritative movement.
+- A MinGW Windows x64 cross-build produced `Studworks.exe` and `StudworksServer.exe`.
+- GitHub Actions `windows-latest` built `Studworks.exe`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
+- Windows 7 was not tested.
 
 ### Update policy
 Whenever an engine or platform feature is implemented, update this entire checklist in the same change: add the new capability, reassess related unchecked items, preserve the distinction between implemented foundations and production-ready features, and record the relevant test/build verification. Do not check off planned, scaffold-only, unmerged, or unverified work.
