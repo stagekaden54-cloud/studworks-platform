@@ -23,4 +23,10 @@ STUDWORKS_JOIN_TOKEN=... ./build/StudworksServer 0.0.0.0:7777
 STUDWORKS_JOIN_TOKEN=... ./build/Studworks --join 127.0.0.1:7777 Player
 ```
 
+The C++ server currently authenticates joins with `STUDWORKS_JOIN_TOKEN`. See [SECURITY.md](SECURITY.md) for the current access gate and the retired Rust QUIC notes.
+
 See [README.md](README.md) for architecture, dependencies, and the completion checklist.
+
+## License
+
+All rights reserved for now unless a LICENSE file is added later.
