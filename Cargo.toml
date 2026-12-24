@@ -5,13 +5,8 @@ members = [
     "physics",
     "networking/protocol",
     "networking/transport",
-    "game-server",
     "rendering",
-    "desktop-client",
-    "scripting",
     "audio",
-    "asset-pipeline",
-    "studio",
     "ios-client",
 ]
 resolver = "2"
