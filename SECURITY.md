@@ -1,5 +1,9 @@
 # Network security configuration
 
+The C++ game server currently authenticates joins with `STUDWORKS_JOIN_TOKEN` over TCP. TLS from the previous Rust QUIC transport is not yet part of the C++ build. Do not treat the current C++ socket path as a production security boundary.
+
+The legacy Rust notes below still describe the retired QUIC transport.
+
 The QUIC transport does not generate ephemeral self-signed certificates and does not skip certificate verification. Both server and client must be configured explicitly.
 
 ## Create a local development certificate

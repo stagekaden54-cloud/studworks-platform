@@ -9,96 +9,71 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Format, test, and lint
+  cpp-linux-dev:
+    name: C++ tests on Linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system libraries
+      - name: Install SDL2 and OpenGL
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config
+          sudo apt-get install -y cmake libsdl2-dev libgl1-mesa-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Test workspace
-        run: cargo test --workspace --all-targets
+      - name: Build
+        run: cmake --build build --config Release -j
 
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Test
+        run: |
+          ./build/studworks_tests
+          ./build/Studworks --headless
+          ./build/Studworks --studio-headless
 
   windows-release:
-    name: Build Windows x64 executables
+    name: Build Windows x64 Studworks.exe
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Build Studworks desktop client
-        run: cargo build --release --target x86_64-pc-windows-msvc -p studworks-desktop-client --bin studWorks
-
-      - name: Build Studworks dedicated server
-        run: cargo build --release --target x86_64-pc-windows-msvc -p studworks-game-server --bin studWorksServer
-
-      - name: Verify executable outputs
+      - name: Download SDL2
         shell: pwsh
         run: |
-          $files = @(
-            "target/x86_64-pc-windows-msvc/release/studWorks.exe",
-            "target/x86_64-pc-windows-msvc/release/studWorksServer.exe"
-          )
-          foreach ($file in $files) {
-            if (-not (Test-Path $file)) {
-              throw "Expected executable was not produced: $file"
-            }
-            Get-Item $file | Select-Object FullName, Length
-          }
+          Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip" -OutFile SDL2.zip
+          Expand-Archive SDL2.zip -DestinationPath sdl2
+
+      - name: Configure Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64 -DSDL2_DIR="$PWD/sdl2/SDL2-2.32.10/cmake"
+
+      - name: Build Release
+        run: cmake --build build --config Release
+
+      - name: Verify outputs
+        shell: pwsh
+        run: |
+          $exe = "build/Release/Studworks.exe"
+          $server = "build/Release/StudworksServer.exe"
+          if (-not (Test-Path $exe)) { throw "Studworks.exe was not produced" }
+          if (-not (Test-Path $server)) { throw "StudworksServer.exe was not produced" }
+          Copy-Item "sdl2/SDL2-2.32.10/lib/x64/SDL2.dll" "build/Release/SDL2.dll" -Force
+          Copy-Item -Recurse -Force content "build/Release/content"
+          Get-Item $exe, $server, "build/Release/SDL2.dll" | Select-Object FullName, Length
+          & "build/Release/studworks_tests.exe"
+          if ($LASTEXITCODE -ne 0) { throw "studworks_tests failed" }
+          & "build/Release/Studworks.exe" --headless
+          if ($LASTEXITCODE -ne 0) { throw "headless client failed" }
 
       - name: Upload Windows executables
         uses: actions/upload-artifact@v4
         with:
           name: Studworks-Windows-x64
           path: |
-            target/x86_64-pc-windows-msvc/release/studWorks.exe
-            target/x86_64-pc-windows-msvc/release/studWorksServer.exe
-          if-no-files-found: error
-
-  ios-client:
-    name: Build iOS player client
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-
-      - name: Build iOS simulator client
-        run: cargo build --release --target aarch64-apple-ios-sim -p studworks-ios-client --bin StudworksPlayer
-
-      - name: Build iOS device client
-        run: cargo build --release --target aarch64-apple-ios -p studworks-ios-client --bin StudworksPlayer
-
-      - name: Verify iOS client outputs
-        run: |
-          test -f target/aarch64-apple-ios-sim/release/StudworksPlayer
-          test -f target/aarch64-apple-ios/release/StudworksPlayer
-          ls -lh target/aarch64-apple-ios-sim/release/StudworksPlayer target/aarch64-apple-ios/release/StudworksPlayer
-
-      - name: Upload iOS client binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: Studworks-iOS
-          path: |
-            target/aarch64-apple-ios-sim/release/StudworksPlayer
-            target/aarch64-apple-ios/release/StudworksPlayer
+            build/Release/Studworks.exe
+            build/Release/StudworksServer.exe
+            build/Release/SDL2.dll
+            build/Release/content
           if-no-files-found: error
