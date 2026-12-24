@@ -13,6 +13,7 @@ const UI_WGSL: &str = r#"
 struct U {
     view_proj: mat4x4<f32>,
     tint: vec4<f32>,
+    uv_rect: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
@@ -29,7 +30,7 @@ struct VO {
 fn vs_main(i: VI) -> VO {
     var o: VO;
     o.clip = u.view_proj * vec4<f32>(i.pos, 0.0, 1.0);
-    o.uv = i.uv;
+    o.uv = u.uv_rect.xy + i.uv * (u.uv_rect.zw - u.uv_rect.xy);
     return o;
 }
 @fragment
@@ -53,12 +54,37 @@ struct UiVertex {
 struct UiUniform {
     view_proj: [[f32; 4]; 4],
     tint: [f32; 4],
+    uv_rect: [f32; 4],
 }
 
 struct UiSprite {
     _tex: wgpu::Texture,
     bg: wgpu::BindGroup,
     ub: wgpu::Buffer,
+}
+
+struct GlyphSlot {
+    bg: wgpu::BindGroup,
+    ub: wgpu::Buffer,
+}
+
+/// One name in the player list. The Windows badge is shown only when the server accepted Windows.
+#[derive(Clone, Debug)]
+pub struct HudRosterRow {
+    pub username: String,
+    pub show_windows_badge: bool,
+}
+
+const MENU_X: f32 = 16.0;
+const MENU_Y: f32 = 16.0;
+const MENU_SIZE: f32 = 44.0;
+
+pub fn menu_button_contains(x: f32, y: f32) -> bool {
+    let cx = MENU_X + MENU_SIZE * 0.5;
+    let cy = MENU_Y + MENU_SIZE * 0.5;
+    let dx = x - cx;
+    let dy = y - cy;
+    dx * dx + dy * dy <= (MENU_SIZE * 0.5) * (MENU_SIZE * 0.5)
 }
 
 pub struct Hud {
@@ -69,6 +95,14 @@ pub struct Hud {
     health_right: UiSprite,
     fill: UiSprite,
     backpack: UiSprite,
+    circle: UiSprite,
+    panel: UiSprite,
+    _font_tex: wgpu::Texture,
+    glyph_slots: Vec<GlyphSlot>,
+    glyph_cursor: std::cell::Cell<usize>,
+    _badge_tex: wgpu::Texture,
+    badge_slots: Vec<GlyphSlot>,
+    badge_cursor: std::cell::Cell<usize>,
     /// 0.0 ..= 1.0
     pub health: f32,
 }
@@ -314,8 +348,96 @@ impl Hud {
             "hp-fill",
         );
         let backpack = upload_sprite(device, queue, &bgl, &sampler, &pack_img, "backpack");
+        let circle = upload_sprite(
+            device,
+            queue,
+            &bgl,
+            &sampler,
+            &circle_image(),
+            "menu-circle",
+        );
+        let panel = upload_sprite(
+            device,
+            queue,
+            &bgl,
+            &sampler,
+            &solid_rgba([18, 18, 18, 220]),
+            "menu-panel",
+        );
+        let font = upload_sprite(device, queue, &bgl, &sampler, &font_atlas(), "menu-font");
+        let font_view = font
+            ._tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut glyph_slots = Vec::with_capacity(256);
+        for index in 0..256 {
+            let ub = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("glyph-u"),
+                size: std::mem::size_of::<UiUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("glyph-bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ub.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&font_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            let _ = index;
+            glyph_slots.push(GlyphSlot { bg, ub });
+        }
+        let windows_badge = upload_sprite(
+            device,
+            queue,
+            &bgl,
+            &sampler,
+            &windows_badge_image(),
+            "windows-badge",
+        );
+        let badge_view = windows_badge
+            ._tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut badge_slots = Vec::with_capacity(32);
+        for _ in 0..32 {
+            let ub = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("badge-u"),
+                size: std::mem::size_of::<UiUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("badge-bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ub.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&badge_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            badge_slots.push(GlyphSlot { bg, ub });
+        }
 
-        log::info!("HUD loaded (health bar + backpack)");
+        log::info!("HUD loaded (health bar, backpack, player menu)");
 
         Self {
             pipeline,
@@ -325,6 +447,14 @@ impl Hud {
             health_right,
             fill,
             backpack,
+            circle,
+            panel,
+            _font_tex: font._tex,
+            glyph_slots,
+            glyph_cursor: std::cell::Cell::new(0),
+            _badge_tex: windows_badge._tex,
+            badge_slots,
+            badge_cursor: std::cell::Cell::new(0),
             health: 1.0,
         }
     }
@@ -350,6 +480,7 @@ impl Hud {
         let u = UiUniform {
             view_proj: (proj * model).to_cols_array_2d(),
             tint,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         };
         queue.write_buffer(&sprite.ub, 0, bytemuck::bytes_of(&u));
         pass.set_bind_group(0, &sprite.bg, &[]);
@@ -357,20 +488,114 @@ impl Hud {
         pass.draw(0..6, 0..1);
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn draw_badge<'a>(
+        &'a self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'a>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) {
+        let index = self.badge_cursor.get();
+        let Some(slot) = self.badge_slots.get(index) else {
+            return;
+        };
+        self.badge_cursor.set(index + 1);
+        let proj = Mat4::orthographic_rh(0.0, screen_w, screen_h, 0.0, -1.0, 1.0);
+        let model = Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
+            * Mat4::from_scale(glam::Vec3::new(w, h, 1.0));
+        let u = UiUniform {
+            view_proj: (proj * model).to_cols_array_2d(),
+            tint: [1.0, 1.0, 1.0, 1.0],
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+        };
+        queue.write_buffer(&slot.ub, 0, bytemuck::bytes_of(&u));
+        pass.set_bind_group(0, &slot.bg, &[]);
+        pass.set_vertex_buffer(0, self.vb.slice(..));
+        pass.draw(0..6, 0..1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glyph<'a>(
+        &'a self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'a>,
+        ch: char,
+        x: f32,
+        y: f32,
+        scale: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) {
+        let Some((u0, v0, u1, v1)) = glyph_uv(ch) else {
+            return;
+        };
+        let proj = Mat4::orthographic_rh(0.0, screen_w, screen_h, 0.0, -1.0, 1.0);
+        let model = Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
+            * Mat4::from_scale(glam::Vec3::new(5.0 * scale, 7.0 * scale, 1.0));
+        let u = UiUniform {
+            view_proj: (proj * model).to_cols_array_2d(),
+            tint: [1.0, 1.0, 1.0, 1.0],
+            uv_rect: [u0, v0, u1, v1],
+        };
+        let index = self.glyph_cursor.get();
+        let Some(slot) = self.glyph_slots.get(index) else {
+            return;
+        };
+        self.glyph_cursor.set(index + 1);
+        queue.write_buffer(&slot.ub, 0, bytemuck::bytes_of(&u));
+        pass.set_bind_group(0, &slot.bg, &[]);
+        pass.set_vertex_buffer(0, self.vb.slice(..));
+        pass.draw(0..6, 0..1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text<'a>(
+        &'a self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'a>,
+        text: &str,
+        mut x: f32,
+        y: f32,
+        scale: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> f32 {
+        for ch in text.chars() {
+            self.draw_glyph(queue, pass, ch, x, y, scale, screen_w, screen_h);
+            x += 6.0 * scale;
+        }
+        x
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &'a self,
         queue: &wgpu::Queue,
         pass: &mut wgpu::RenderPass<'a>,
         screen_w: f32,
         screen_h: f32,
+        show_menu: bool,
+        menu_open: bool,
+        roster: &[HudRosterRow],
     ) {
         pass.set_pipeline(&self.pipeline);
+        self.glyph_cursor.set(0);
+        self.badge_cursor.set(0);
 
         let bar_h = 22.0f32;
         let bar_w = 220.0f32;
         let margin = 16.0f32;
         let cap_w = 12.0f32;
-        let x0 = margin;
+        let x0 = if show_menu {
+            MENU_X + MENU_SIZE + 12.0
+        } else {
+            margin
+        };
         let y0 = margin;
 
         // Background: left | center | right
@@ -448,5 +673,272 @@ impl Hud {
             screen_h,
             [1.0, 1.0, 1.0, 1.0],
         );
+
+        if show_menu {
+            self.draw_sprite(
+                queue,
+                pass,
+                &self.circle,
+                MENU_X,
+                MENU_Y,
+                MENU_SIZE,
+                MENU_SIZE,
+                screen_w,
+                screen_h,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+            self.draw_glyph(
+                queue,
+                pass,
+                'S',
+                MENU_X + 14.5,
+                MENU_Y + 11.5,
+                3.0,
+                screen_w,
+                screen_h,
+            );
+
+            if menu_open {
+                let row_h = 28.0;
+                let panel_w = 250.0;
+                let panel_h = 36.0 + roster.len().max(1) as f32 * row_h;
+                let panel_y = MENU_Y + MENU_SIZE + 8.0;
+                self.draw_sprite(
+                    queue,
+                    pass,
+                    &self.panel,
+                    MENU_X,
+                    panel_y,
+                    panel_w,
+                    panel_h,
+                    screen_w,
+                    screen_h,
+                    [1.0, 1.0, 1.0, 1.0],
+                );
+                self.draw_text(
+                    queue,
+                    pass,
+                    "Players",
+                    MENU_X + 12.0,
+                    panel_y + 10.0,
+                    2.0,
+                    screen_w,
+                    screen_h,
+                );
+                if roster.is_empty() {
+                    self.draw_text(
+                        queue,
+                        pass,
+                        "Waiting",
+                        MENU_X + 12.0,
+                        panel_y + 40.0,
+                        2.0,
+                        screen_w,
+                        screen_h,
+                    );
+                }
+                for (index, row) in roster.iter().enumerate() {
+                    let y = panel_y + 36.0 + index as f32 * row_h;
+                    let end = self.draw_text(
+                        queue,
+                        pass,
+                        &row.username,
+                        MENU_X + 12.0,
+                        y,
+                        2.0,
+                        screen_w,
+                        screen_h,
+                    );
+                    if row.show_windows_badge {
+                        self.draw_badge(
+                            queue,
+                            pass,
+                            end + 6.0,
+                            y - 2.0,
+                            18.0,
+                            18.0,
+                            screen_w,
+                            screen_h,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+const FONT_CHARS: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+const GLYPH_W: u32 = 6;
+const GLYPH_H: u32 = 8;
+const ATLAS_COLS: u32 = 16;
+
+fn glyph_index(ch: char) -> Option<u32> {
+    FONT_CHARS
+        .chars()
+        .position(|item| item == ch)
+        .map(|index| index as u32)
+}
+
+fn glyph_uv(ch: char) -> Option<(f32, f32, f32, f32)> {
+    let index = glyph_index(ch)?;
+    let col = index % ATLAS_COLS;
+    let row = index / ATLAS_COLS;
+    let rows = FONT_CHARS.len().div_ceil(ATLAS_COLS as usize) as u32;
+    let atlas_w = (ATLAS_COLS * GLYPH_W) as f32;
+    let atlas_h = (rows * GLYPH_H) as f32;
+    let u0 = (col * GLYPH_W) as f32 / atlas_w;
+    let v0 = (row * GLYPH_H) as f32 / atlas_h;
+    let u1 = (col * GLYPH_W + 5) as f32 / atlas_w;
+    let v1 = (row * GLYPH_H + 7) as f32 / atlas_h;
+    Some((u0, v0, u1, v1))
+}
+
+fn glyph_bits(ch: char) -> [u8; 7] {
+    match ch {
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        'a' => [0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F],
+        'b' => [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E],
+        'c' => [0x00, 0x00, 0x0E, 0x11, 0x10, 0x11, 0x0E],
+        'd' => [0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F],
+        'e' => [0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E],
+        'f' => [0x06, 0x08, 0x1C, 0x08, 0x08, 0x08, 0x08],
+        'g' => [0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x0E],
+        'h' => [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11],
+        'i' => [0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E],
+        'j' => [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C],
+        'k' => [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12],
+        'l' => [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'm' => [0x00, 0x00, 0x1A, 0x15, 0x15, 0x15, 0x15],
+        'n' => [0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11],
+        'o' => [0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E],
+        'p' => [0x00, 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10],
+        'q' => [0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x01],
+        'r' => [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10],
+        's' => [0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E],
+        't' => [0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06],
+        'u' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D],
+        'v' => [0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'w' => [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A],
+        'x' => [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11],
+        'y' => [0x00, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x0E],
+        'z' => [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F],
+        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        _ => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+    }
+}
+
+fn font_atlas() -> image::RgbaImage {
+    let rows = FONT_CHARS.len().div_ceil(ATLAS_COLS as usize) as u32;
+    let mut img = image::RgbaImage::new(ATLAS_COLS * GLYPH_W, rows * GLYPH_H);
+    for (index, ch) in FONT_CHARS.chars().enumerate() {
+        let bits = glyph_bits(ch);
+        let col = (index as u32) % ATLAS_COLS;
+        let row = (index as u32) / ATLAS_COLS;
+        for (y, line) in bits.iter().enumerate() {
+            for x in 0..5 {
+                if line & (1 << (4 - x)) != 0 {
+                    img.put_pixel(
+                        col * GLYPH_W + x,
+                        row * GLYPH_H + y as u32,
+                        image::Rgba([255, 255, 255, 255]),
+                    );
+                }
+            }
+        }
+    }
+    img
+}
+
+fn circle_image() -> image::RgbaImage {
+    let size = 64u32;
+    let mut img = image::RgbaImage::new(size, size);
+    let center = (size as f32 - 1.0) * 0.5;
+    let radius = center - 1.0;
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let alpha = if dist <= radius - 1.0 {
+                255
+            } else if dist <= radius {
+                ((radius - dist) * 255.0) as u8
+            } else {
+                0
+            };
+            img.put_pixel(x, y, image::Rgba([0, 0, 0, alpha]));
+        }
+    }
+    img
+}
+
+fn windows_badge_image() -> image::RgbaImage {
+    let mut img = image::RgbaImage::new(16, 16);
+    let panes = [
+        (1, 1, [70, 160, 230, 255]),
+        (9, 1, [70, 160, 230, 255]),
+        (1, 9, [70, 160, 230, 255]),
+        (9, 9, [70, 160, 230, 255]),
+    ];
+    for (ox, oy, color) in panes {
+        for y in 0..6 {
+            for x in 0..6 {
+                img.put_pixel(ox + x, oy + y, image::Rgba(color));
+            }
+        }
+    }
+    img
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{glyph_uv, menu_button_contains};
+
+    #[test]
+    fn menu_button_hit_uses_the_circle() {
+        assert!(menu_button_contains(38.0, 38.0));
+        assert!(!menu_button_contains(8.0, 8.0));
+    }
+
+    #[test]
+    fn username_glyphs_are_in_the_atlas() {
+        assert!(glyph_uv('S').is_some());
+        assert!(glyph_uv('_').is_some());
+        assert!(glyph_uv('9').is_some());
     }
 }

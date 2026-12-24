@@ -180,7 +180,9 @@ async fn handle_connection(shared: Shared, connection: Connection) -> Result<(),
                             if let Some(peer) = shared.peers.lock().await.get_mut(&conn_id) {
                                 peer.player = Some(player);
                             }
-                        } else {
+                        } else if !outbound.iter().any(|(_, message)| {
+                            matches!(message, ServerMessage::JoinRejected { .. })
+                        }) {
                             let _ = tx.send(ServerMessage::JoinRejected {
                                 reason: JoinRejectReason::InvalidUsername,
                             });

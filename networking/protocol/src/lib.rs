@@ -20,6 +20,7 @@ pub enum ClientMessage {
     Join {
         username: String,
         join_token: String,
+        platform: ClientPlatform,
     },
     RequestCharacter,
     Input {
@@ -36,6 +37,36 @@ pub struct CharacterSnapshot {
     pub player_id: PlayerId,
     pub entity: Entity,
     pub transform: Transform,
+}
+
+/// Platform a client reports at join. The server accepts only this known set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientPlatform {
+    Windows,
+    Linux,
+    MacOs,
+}
+
+impl ClientPlatform {
+    pub fn current() -> Self {
+        match std::env::consts::OS {
+            "windows" => Self::Windows,
+            "macos" => Self::MacOs,
+            _ => Self::Linux,
+        }
+    }
+
+    pub fn server_accepts(self) -> bool {
+        matches!(self, Self::Windows | Self::Linux | Self::MacOs)
+    }
+}
+
+/// One player row for the in-game roster.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RosterEntry {
+    pub player_id: PlayerId,
+    pub username: String,
+    pub platform: ClientPlatform,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +97,16 @@ pub enum ServerMessage {
     PlayerLeft {
         player_id: PlayerId,
     },
+    /// Full roster for the player who just joined.
+    PlayerRoster {
+        players: Vec<RosterEntry>,
+    },
+    /// A player joined, with the platform the server accepted.
+    PlayerJoined {
+        player_id: PlayerId,
+        username: String,
+        platform: ClientPlatform,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +115,7 @@ pub enum JoinRejectReason {
     InvalidUsername,
     DuplicatePlayer,
     Unauthorized,
+    UnsupportedPlatform,
 }
 
 impl From<PlayerError> for JoinRejectReason {
@@ -105,6 +147,7 @@ pub struct Session {
     physics: PhysicsWorld,
     inputs: HashMap<PlayerId, PlayerInput>,
     rates: HashMap<PlayerId, RateWindow>,
+    platforms: HashMap<PlayerId, ClientPlatform>,
     outbound: Vec<(Option<PlayerId>, ServerMessage)>,
     interest_radius: f32,
 }
@@ -117,6 +160,7 @@ impl Default for Session {
             physics: PhysicsWorld::new(),
             inputs: HashMap::new(),
             rates: HashMap::new(),
+            platforms: HashMap::new(),
             outbound: Vec::new(),
             interest_radius: INTEREST_RADIUS,
         }
@@ -138,7 +182,9 @@ impl Session {
 
     pub fn handle(&mut self, from: PlayerId, message: ClientMessage) {
         match message {
-            ClientMessage::Join { username, .. } => self.handle_join(from, username),
+            ClientMessage::Join {
+                username, platform, ..
+            } => self.handle_join(from, username, platform),
             ClientMessage::RequestCharacter => self.handle_request_character(from),
             ClientMessage::Input {
                 move_x,
@@ -251,7 +297,17 @@ impl Session {
         }
     }
 
-    fn handle_join(&mut self, from: PlayerId, username: String) {
+    fn handle_join(&mut self, from: PlayerId, username: String, platform: ClientPlatform) {
+        if !platform.server_accepts() {
+            self.push(
+                Some(from),
+                ServerMessage::JoinRejected {
+                    reason: JoinRejectReason::UnsupportedPlatform,
+                },
+            );
+            return;
+        }
+
         let player = match Player::new(from, username) {
             Ok(player) => player,
             Err(err) => {
@@ -273,13 +329,47 @@ impl Session {
 
         self.inputs.insert(from, PlayerInput::default());
         self.rates.insert(from, RateWindow::default());
+        self.platforms.insert(from, platform);
         self.push(Some(from), ServerMessage::JoinAccepted { player_id: from });
+        self.push(
+            Some(from),
+            ServerMessage::PlayerRoster {
+                players: self.roster(),
+            },
+        );
+        if let Some(entry) = self.roster_entry(from) {
+            self.push(
+                None,
+                ServerMessage::PlayerJoined {
+                    player_id: entry.player_id,
+                    username: entry.username,
+                    platform: entry.platform,
+                },
+            );
+        }
 
         // Late join: send every character already in the session.
         let characters = self.character_snapshot(from);
         if !characters.is_empty() {
             self.push(Some(from), ServerMessage::WorldSnapshot { characters });
         }
+    }
+
+    fn roster(&self) -> Vec<RosterEntry> {
+        self.players
+            .iter()
+            .filter_map(|player| self.roster_entry(player.id()))
+            .collect()
+    }
+
+    fn roster_entry(&self, player_id: PlayerId) -> Option<RosterEntry> {
+        let player = self.players.get(player_id)?;
+        let platform = *self.platforms.get(&player_id)?;
+        Some(RosterEntry {
+            player_id,
+            username: player.username().to_owned(),
+            platform,
+        })
     }
 
     fn handle_request_character(&mut self, from: PlayerId) {
@@ -350,6 +440,7 @@ impl Session {
 
         self.inputs.remove(&from);
         self.rates.remove(&from);
+        self.platforms.remove(&from);
         self.physics.remove_character(from);
 
         if self.players.remove(from).is_some() {
@@ -370,6 +461,7 @@ pub struct ClientView {
     pub local_player: Option<PlayerId>,
     pub join_rejected: Option<JoinRejectReason>,
     pub parts: HashMap<Entity, VisibleCharacter>,
+    pub roster: Vec<RosterEntry>,
 }
 
 impl ClientView {
@@ -417,6 +509,32 @@ impl ClientView {
             ServerMessage::PlayerLeft { player_id } => {
                 self.parts
                     .retain(|_, character| character.player_id != *player_id);
+                self.roster.retain(|entry| entry.player_id != *player_id);
+            }
+            ServerMessage::PlayerRoster { players } => {
+                self.roster = players.clone();
+                self.roster.sort_by(|a, b| a.username.cmp(&b.username));
+            }
+            ServerMessage::PlayerJoined {
+                player_id,
+                username,
+                platform,
+            } => {
+                if let Some(entry) = self
+                    .roster
+                    .iter_mut()
+                    .find(|entry| entry.player_id == *player_id)
+                {
+                    entry.username = username.clone();
+                    entry.platform = *platform;
+                } else {
+                    self.roster.push(RosterEntry {
+                        player_id: *player_id,
+                        username: username.clone(),
+                        platform: *platform,
+                    });
+                }
+                self.roster.sort_by(|a, b| a.username.cmp(&b.username));
             }
         }
     }
@@ -449,29 +567,25 @@ mod tests {
         PlayerId::new(value).unwrap()
     }
 
+    fn join(username: &str, platform: ClientPlatform) -> ClientMessage {
+        ClientMessage::Join {
+            username: username.into(),
+            join_token: "test-token".into(),
+            platform,
+        }
+    }
+
     #[test]
     fn late_joiner_receives_world_snapshot() {
         let mut session = Session::new();
         let first = id(1);
         let second = id(2);
 
-        session.handle(
-            first,
-            ClientMessage::Join {
-                username: "First".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(first, join("First", ClientPlatform::Windows));
         session.handle(first, ClientMessage::RequestCharacter);
         let _ = session.drain_outbound();
 
-        session.handle(
-            second,
-            ClientMessage::Join {
-                username: "Second".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(second, join("Second", ClientPlatform::Linux));
 
         let mut snapshots = 0;
         let mut snapshot_chars = 0;
@@ -491,13 +605,7 @@ mod tests {
     fn empty_session_join_has_no_snapshot() {
         let mut session = Session::new();
         let first = id(9);
-        session.handle(
-            first,
-            ClientMessage::Join {
-                username: "OnlyOne".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(first, join("OnlyOne", ClientPlatform::Windows));
         let has_snapshot = session
             .drain_outbound()
             .into_iter()
@@ -511,13 +619,7 @@ mod tests {
         let local = id(1);
         let mut view = ClientView::default();
 
-        session.handle(
-            local,
-            ClientMessage::Join {
-                username: "Local".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(local, join("Local", ClientPlatform::Windows));
         session.handle(local, ClientMessage::RequestCharacter);
         for (target, message) in session.drain_outbound() {
             if target.is_none() || target == Some(local) {
@@ -559,13 +661,7 @@ mod tests {
         let local = id(1);
         let mut view = ClientView::default();
 
-        session.handle(
-            local,
-            ClientMessage::Join {
-                username: "Local".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(local, join("Local", ClientPlatform::Windows));
         session.handle(local, ClientMessage::RequestCharacter);
         for _ in 0..30 {
             session.tick(0.05);
@@ -615,13 +711,7 @@ mod tests {
         let local = id(1);
         let mut view = ClientView::default();
 
-        session.handle(
-            local,
-            ClientMessage::Join {
-                username: "Local".into(),
-                join_token: "test-token".into(),
-            },
-        );
+        session.handle(local, join("Local", ClientPlatform::Windows));
         session.handle(local, ClientMessage::RequestCharacter);
         for _ in 0..30 {
             session.tick(0.05);
@@ -682,5 +772,55 @@ mod tests {
         });
         assert_eq!(view.join_rejected, Some(JoinRejectReason::Unauthorized));
         assert!(view.local_player.is_none());
+    }
+
+    #[test]
+    fn roster_keeps_the_platform_the_server_accepted() {
+        let mut session = Session::new();
+        let first = id(1);
+        let second = id(2);
+        let mut first_view = ClientView::default();
+        let mut second_view = ClientView::default();
+
+        session.handle(first, join("Ada", ClientPlatform::Windows));
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(first) {
+                first_view.apply(&message);
+            }
+        }
+
+        session.handle(second, join("Bea", ClientPlatform::Linux));
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(first) {
+                first_view.apply(&message);
+            }
+            if target.is_none() || target == Some(second) {
+                second_view.apply(&message);
+            }
+        }
+
+        assert_eq!(first_view.roster.len(), 2);
+        assert_eq!(second_view.roster.len(), 2);
+        let ada = first_view
+            .roster
+            .iter()
+            .find(|entry| entry.username == "Ada")
+            .expect("Ada");
+        let bea = second_view
+            .roster
+            .iter()
+            .find(|entry| entry.username == "Bea")
+            .expect("Bea");
+        assert_eq!(ada.platform, ClientPlatform::Windows);
+        assert_eq!(bea.platform, ClientPlatform::Linux);
+
+        session.handle(second, ClientMessage::Leave);
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(first) {
+                first_view.apply(&message);
+            }
+        }
+        assert_eq!(first_view.roster.len(), 1);
+        assert_eq!(first_view.roster[0].username, "Ada");
     }
 }

@@ -68,6 +68,7 @@ mod tests {
         let env = WireEnvelope::Client(ClientMessage::Join {
             username: "Tester".into(),
             join_token: "test-token".into(),
+            platform: crate::ClientPlatform::Windows,
         });
         let bytes = encode(&env).unwrap();
         let mut buf = bytes;
