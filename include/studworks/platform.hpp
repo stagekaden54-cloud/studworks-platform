@@ -65,6 +65,7 @@ public:
     void swap();
     void set_title(const std::string& title);
     void set_fullscreen(bool enabled);
+    void set_text_input(bool enabled);
     bool fullscreen() const { return fullscreen_; }
     SDL_Window* window() const { return window_; }
     void* gl_get_proc(const char* name);

@@ -101,6 +101,7 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
     QualityPreset quality = QualityPreset::High;
     std::uint32_t fps_cap = 60;
     bool jump_was_down = false;
+    bool chat_was_open = false;
     auto last = std::chrono::steady_clock::now();
     float tick_accum = 0.0f;
     std::string status = networked ? "Connecting" : "Playing";
@@ -215,6 +216,12 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
             if (input.key_down) {
                 pitch = clampf(pitch - 0.04f, -1.4f, 1.4f);
             }
+        }
+        if (chat_open != chat_was_open) {
+            if (input.touch_controls) {
+                platform.set_text_input(chat_open);
+            }
+            chat_was_open = chat_open;
         }
         if (menu_open) {
             if (input.wheel < 0) {

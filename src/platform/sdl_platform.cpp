@@ -436,6 +436,14 @@ void Platform::set_fullscreen(bool enabled) {
     SDL_SetWindowFullscreen(window_, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 }
 
+void Platform::set_text_input(bool enabled) {
+    if (enabled) {
+        SDL_StartTextInput();
+    } else {
+        SDL_StopTextInput();
+    }
+}
+
 void* Platform::gl_get_proc(const char* name) { return SDL_GL_GetProcAddress(name); }
 
 std::string find_content_dir() {
