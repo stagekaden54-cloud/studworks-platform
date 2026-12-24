@@ -10,12 +10,12 @@
 - Development HTTP GET to `http://example.com` returned status 200.
 - `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after movement to x=16.
 - MinGW cross-compile produced `build-win/Studworks.exe` and `build-win/StudworksServer.exe`.
+- GitHub Actions `windows-latest` built `Studworks.exe`, ran the C++ tests and `--headless`, and uploaded the Windows artifact.
 
 ## Implemented but not tested
 
 - WinHTTP/WinINet on a real Windows process.
 - FMOD device playback. The official FMOD runtime was not installed on this host.
-- MSVC `windows-latest` CI artifact upload.
 - Windowed networked play on Windows.
 
 ## Partially implemented

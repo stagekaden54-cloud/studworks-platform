@@ -423,7 +423,7 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 ### Implemented but not fully verified on Windows hardware
 - [ ] **Windows windowed play on a real Windows desktop:** `Studworks.exe` was cross-compiled locally and the Windows CI job is configured, but this agent host is macOS. Windowed OpenGL startup was verified on macOS.
 - [ ] **FMOD audible playback:** the FMOD loader and generated sounds are implemented. This host did not have the official FMOD runtime, so device playback fell back to the silent mixer.
-- [ ] **MSVC Release CI artifact:** the workflow is updated; the GitHub Windows job still needs to run on this branch.
+- [x] **MSVC Release CI artifact:** GitHub Actions built `Studworks.exe` on `windows-latest`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
 
 ### Present but still incomplete
 - [ ] **TLS for C++ game sockets:** the C++ server currently uses TCP plus the shared join token. The previous QUIC/TLS transport is not part of the C++ build.
@@ -444,6 +444,7 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 - `Studworks --http-get http://example.com` returned HTTP 200 on the development host. That request used the POSIX development HTTP path, not WinHTTP.
 - `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after server-authoritative movement.
 - A MinGW Windows x64 cross-build produced `Studworks.exe` and `StudworksServer.exe`.
+- GitHub Actions `windows-latest` built `Studworks.exe`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
 - Windows 7 was not tested.
 
 ### Update policy

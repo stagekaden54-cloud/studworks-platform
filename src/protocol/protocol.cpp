@@ -9,7 +9,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#else
+#elif defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
 
