@@ -46,7 +46,7 @@ cargo run -p studworks-game-server -- 0.0.0.0:7777
 cargo run -p studworks-desktop-client -- --join 127.0.0.1:7777 Player
 ```
 
-`--join` opens the windowed play client. WASD moves the local character, Space jumps, and the renderer draws server-authoritative character positions. Use `--join-smoke` for the short console handshake.
+`--join` opens the windowed play client. WASD moves the local character, Space jumps, and the renderer draws a six-part Classic body from server-authoritative positions. Use `--join-smoke` for the short console handshake.
 
 Player IDs are assigned by the server for each connection; clients cannot choose another player's ID.
 

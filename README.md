@@ -343,6 +343,7 @@ This section tracks what is present in the consolidated source repository, not m
 - [x] **Dedicated game server foundation:** server executable, session handling, and network loop; graphics/window rendering is not initialized by the server.
 - [x] **Desktop client foundation:** client executable, command-line options, and server joining.
 - [x] **Windowed networked play:** `--join` opens a play window, WASD/Space send movement input, and the renderer draws server-authoritative character positions.
+- [x] **Classic play scene:** the play window draws a six-part Studworks Classic body, a studded baseplate, simple scene blocks, and a third-person camera.
 - [x] **Rendering foundation:** wgpu-based window/render loop, mesh support, and HUD module.
 - [x] **Luau runtime foundation:** embedded Luau VM, sandbox mode, source-size limit, memory limit, execution-work limit, and captured script output.
 - [x] **Windows executable CI:** automated Windows x64 release builds for `studWorks.exe` and `studWorksServer.exe`, with build artifacts.
@@ -369,6 +370,7 @@ This section tracks what is present in the consolidated source repository, not m
 - The current unmerged Luau engine-bindings branch builds the Windows executables, but its latest Linux quality job failed at `cargo fmt --check`. Therefore those bindings are intentionally not marked complete.
 - Re-run the target repository's CI after this migration. A successful file transfer alone is not a test or release verification.
 - Windowed networked play was verified locally on Windows: `--join` opened the play window, WASD/Space moved and jumped the local character from server transforms, a second client saw the first character in the world snapshot, and disconnect cleanup removed the leaving player. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
+- The classic play scene was verified locally on Windows: the play window showed a six-part body with head, torso, arms, and legs on a studded baseplate, and WASD still moved the character. Rendering tests, workspace tests, Clippy, and formatting checks passed locally.
 
 ### Update policy
 Whenever an engine or platform feature is implemented, update this entire checklist in the same change: add the new capability, reassess related unchecked items, preserve the distinction between implemented foundations and production-ready features, and record the relevant test/build verification. Do not check off planned, scaffold-only, unmerged, or unverified work.

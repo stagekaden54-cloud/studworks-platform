@@ -1,16 +1,12 @@
-//! Windowed client: day/night sky tint, textured/solid ground, lit avatar, HUD, look.
-//! Full long-form renderer is in git history (f532475 on the 2016 rewrite branch);
-//! this is a compact restore that compiles and runs without multi-file includes.
-
-use std::collections::HashSet;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+//! Windowed client: sky, studded baseplate, six-part Classic body, HUD, and look.
 
 use crate::hud::Hud;
 use crate::mesh::{load_mesh_file, unit_cube, LitVertex, LoadedMesh};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use winit::{
     dpi::LogicalSize,
     event::{ElementState, Event, KeyEvent, WindowEvent},
@@ -140,6 +136,44 @@ pub fn movement_from_keys(forward: bool, back: bool, left: bool, right: bool) ->
     (move_x, move_z)
 }
 
+const CLASSIC_PARTS: usize = 10;
+const SKIN: [f32; 4] = [0.96, 0.80, 0.62, 1.0];
+const FACE: [f32; 4] = [0.12, 0.10, 0.10, 1.0];
+const SHADOW: [f32; 4] = [0.18, 0.32, 0.18, 1.0];
+
+/// Physics capsule half-height 0.5 plus radius 0.35, so the feet sit this far below the body center.
+fn feet_from_physics(position: [f32; 3]) -> Vec3 {
+    Vec3::new(position[0], position[1] - 0.85, position[2])
+}
+
+fn classic_models(feet: Vec3) -> [Mat4; CLASSIC_PARTS] {
+    let limb = Mat4::from_scale(Vec3::new(0.5, 1.0, 0.5));
+    [
+        Mat4::from_translation(feet + Vec3::new(0.0, 4.6, 0.0)),
+        Mat4::from_translation(feet + Vec3::new(0.0, 3.0, 0.0)),
+        Mat4::from_translation(feet + Vec3::new(-1.5, 3.0, 0.0)) * limb,
+        Mat4::from_translation(feet + Vec3::new(1.5, 3.0, 0.0)) * limb,
+        Mat4::from_translation(feet + Vec3::new(-0.52, 1.0, 0.0))
+            * Mat4::from_scale(Vec3::new(0.46, 1.0, 0.5)),
+        Mat4::from_translation(feet + Vec3::new(0.52, 1.0, 0.0))
+            * Mat4::from_scale(Vec3::new(0.46, 1.0, 0.5)),
+        Mat4::from_translation(feet + Vec3::new(0.0, 0.03, 0.0))
+            * Mat4::from_scale(Vec3::new(1.5, 0.03, 1.1)),
+        Mat4::from_translation(feet + Vec3::new(-0.22, 4.68, -0.58))
+            * Mat4::from_scale(Vec3::new(0.08, 0.08, 0.04)),
+        Mat4::from_translation(feet + Vec3::new(0.22, 4.68, -0.58))
+            * Mat4::from_scale(Vec3::new(0.08, 0.08, 0.04)),
+        Mat4::from_translation(feet + Vec3::new(0.0, 4.38, -0.58))
+            * Mat4::from_scale(Vec3::new(0.16, 0.04, 0.04)),
+    ]
+}
+
+fn classic_colors(shirt: [f32; 4], pants: [f32; 4]) -> [[f32; 4]; CLASSIC_PARTS] {
+    [
+        SKIN, shirt, SKIN, SKIN, pants, pants, SHADOW, FACE, FACE, FACE,
+    ]
+}
+
 const SKY_WGSL: &str = r#"
 struct U { view_proj: mat4x4<f32>, tint: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
@@ -172,10 +206,18 @@ struct VO { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
     return o;
 }
 @fragment fn fs_main(i: VO) -> @location(0) vec4<f32> {
-    let c = vec3<f32>(0.25, 0.55, 0.22);
-    let stripe = step(0.5, fract(i.uv.x * 8.0 + i.uv.y * 8.0));
-    let g = mix(c, c * 0.85, stripe);
-    return vec4<f32>(g * u.tint.rgb, 1.0);
+    let cell = fract(i.uv * 0.25);
+    let stud = length(cell - vec2<f32>(0.5, 0.5));
+    let stud_mask = 1.0 - smoothstep(0.18, 0.30, stud);
+    let grass = vec3<f32>(0.30, 0.62, 0.28);
+    let stud_col = vec3<f32>(0.42, 0.76, 0.36);
+    let edge = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
+    let seam = 1.0 - smoothstep(0.0, 0.035, edge);
+    var col = mix(grass, stud_col, stud_mask);
+    col = mix(col, grass * 0.78, seam * 0.65);
+    let plaza = 1.0 - smoothstep(5.5, 7.0, length(i.uv));
+    col = mix(col, vec3<f32>(0.70, 0.72, 0.76), plaza);
+    return vec4<f32>(col * u.tint.rgb, 1.0);
 }
 "#;
 
@@ -196,8 +238,11 @@ struct VO { @builtin(position) pos: vec4<f32>, @location(0) n: vec3<f32> };
     return o;
 }
 @fragment fn fs_main(i: VO) -> @location(0) vec4<f32> {
-    let nd = max(dot(normalize(i.n), normalize(u.light_dir.xyz)), 0.15);
-    return vec4<f32>(u.color.rgb * nd, 1.0);
+    let n = normalize(i.n);
+    let nd = max(dot(n, normalize(u.light_dir.xyz)), 0.0);
+    let hemi = 0.22 * (n.y * 0.5 + 0.5);
+    let lit = 0.34 + hemi + 0.58 * nd;
+    return vec4<f32>(u.color.rgb * lit, 1.0);
 }
 "#;
 
@@ -242,35 +287,6 @@ fn find_content() -> Option<PathBuf> {
     ]
     .into_iter()
     .find(|p| p.is_dir())
-}
-
-fn sky_tint(time: f32) -> [f32; 4] {
-    let t = time.rem_euclid(1.0);
-    let day = [1.0, 1.0, 1.0, 1.0];
-    let night = [0.08, 0.10, 0.22, 1.0];
-    let dawn = [1.0, 0.65, 0.45, 1.0];
-    let lerp = |a: [f32; 4], b: [f32; 4], u: f32| {
-        [
-            a[0] + (b[0] - a[0]) * u,
-            a[1] + (b[1] - a[1]) * u,
-            a[2] + (b[2] - a[2]) * u,
-            1.0,
-        ]
-    };
-    if t < 0.25 {
-        lerp(night, dawn, (t / 0.25).clamp(0.0, 1.0))
-    } else if t < 0.35 {
-        lerp(dawn, day, ((t - 0.25) / 0.10).clamp(0.0, 1.0))
-    } else if t < 0.70 {
-        day
-    } else {
-        lerp(day, night, ((t - 0.70) / 0.30).clamp(0.0, 1.0))
-    }
-}
-
-fn sun_dir(time: f32) -> Vec3 {
-    let a = (time.rem_euclid(1.0) - 0.25) * std::f32::consts::TAU;
-    Vec3::new(a.cos(), a.sin(), 0.15).normalize()
 }
 
 fn sky_cube_verts() -> Vec<[f32; 3]> {
@@ -384,12 +400,12 @@ struct App {
     lit_layout: wgpu::BindGroupLayout,
     head_mesh: LoadedMesh,
     torso_mesh: LoadedMesh,
+    limb_mesh: LoadedMesh,
     avatar: Vec<MeshGpu>,
+    scenery: Vec<MeshGpu>,
     hud: Hud,
     yaw: f32,
     pitch: f32,
-    time: f32,
-    last: Instant,
     play: Option<Arc<PlayBridge>>,
     held_keys: HashSet<KeyCode>,
 }
@@ -578,31 +594,30 @@ impl App {
 
         // Match the server physics ground (half-extent 200) so walking stays on the visible plane.
         let s = 200.0f32;
-        let tiles = 40.0f32;
         let ground = [
             MeshVertex {
                 position: [-s, 0.0, -s],
-                uv: [0.0, 0.0],
+                uv: [-s, -s],
             },
             MeshVertex {
                 position: [s, 0.0, -s],
-                uv: [tiles, 0.0],
+                uv: [s, -s],
             },
             MeshVertex {
                 position: [s, 0.0, s],
-                uv: [tiles, tiles],
+                uv: [s, s],
             },
             MeshVertex {
                 position: [-s, 0.0, -s],
-                uv: [0.0, 0.0],
+                uv: [-s, -s],
             },
             MeshVertex {
                 position: [s, 0.0, s],
-                uv: [tiles, tiles],
+                uv: [s, s],
             },
             MeshVertex {
                 position: [-s, 0.0, s],
-                uv: [0.0, tiles],
+                uv: [-s, s],
             },
         ];
         let ground_vb = device.create_buffer(&wgpu::BufferDescriptor {
@@ -638,31 +653,66 @@ impl App {
         };
         let head_mesh = load_avatar_mesh("head");
         let torso_mesh = load_avatar_mesh("torso");
+        let limb_mesh = unit_cube();
         let mut avatar = Vec::new();
         if play.is_none() {
-            avatar.push(upload_mesh(
+            let models = classic_models(Vec3::ZERO);
+            let colors = classic_colors([0.16, 0.45, 0.86, 1.0], [0.18, 0.42, 0.28, 1.0]);
+            for part in 0..CLASSIC_PARTS {
+                let mesh = match part {
+                    0 => &head_mesh,
+                    1 => &torso_mesh,
+                    _ => &limb_mesh,
+                };
+                avatar.push(upload_mesh(
+                    &device,
+                    &queue,
+                    &ub_layout,
+                    mesh,
+                    colors[part],
+                    models[part],
+                    "demo-part",
+                ));
+            }
+        }
+
+        let scenery_specs = [
+            (
+                Vec3::new(8.0, 1.0, -7.0),
+                Vec3::new(1.2, 1.0, 1.2),
+                [0.86, 0.28, 0.24, 1.0],
+            ),
+            (
+                Vec3::new(-9.0, 1.5, -5.0),
+                Vec3::new(1.0, 1.5, 1.0),
+                [0.95, 0.78, 0.22, 1.0],
+            ),
+            (
+                Vec3::new(5.0, 0.6, 9.0),
+                Vec3::new(1.6, 0.6, 1.0),
+                [0.20, 0.48, 0.86, 1.0],
+            ),
+            (
+                Vec3::new(-6.0, 0.4, 8.0),
+                Vec3::new(2.2, 0.4, 0.8),
+                [0.55, 0.36, 0.78, 1.0],
+            ),
+        ];
+        let mut scenery = Vec::new();
+        for (center, half, color) in scenery_specs {
+            scenery.push(upload_mesh(
                 &device,
                 &queue,
                 &ub_layout,
-                &head_mesh,
-                [1.0, 0.85, 0.7, 1.0],
-                Mat4::from_translation(Vec3::new(0.0, 5.0, 0.0)),
-                "head",
-            ));
-            avatar.push(upload_mesh(
-                &device,
-                &queue,
-                &ub_layout,
-                &torso_mesh,
-                [0.2, 0.55, 0.9, 1.0],
-                Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))
-                    * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)),
-                "torso",
+                &limb_mesh,
+                color,
+                Mat4::from_translation(center) * Mat4::from_scale(half),
+                "scenery",
             ));
         }
 
         let hud = Hud::new(&device, &queue, format, content.as_deref());
-        log::info!("windowed client ready (compact renderer)");
+        log::info!("windowed client ready");
 
         Self {
             surface,
@@ -685,12 +735,12 @@ impl App {
             lit_layout: ub_layout,
             head_mesh,
             torso_mesh,
+            limb_mesh,
             avatar,
+            scenery,
             hud,
             yaw: 0.0,
-            pitch: -0.25,
-            time: 0.35,
-            last: Instant::now(),
+            pitch: -0.18,
             play,
             held_keys: HashSet::new(),
         }
@@ -701,14 +751,13 @@ impl App {
             return;
         };
         let characters = play.characters();
-        let needed = characters.len() * 2;
+        let needed = characters.len() * CLASSIC_PARTS;
         while self.avatar.len() < needed {
-            let index = self.avatar.len();
-            let is_head = index % 2 == 0;
-            let mesh = if is_head {
-                self.head_mesh.clone()
-            } else {
-                self.torso_mesh.clone()
+            let part = self.avatar.len() % CLASSIC_PARTS;
+            let mesh = match part {
+                0 => self.head_mesh.clone(),
+                1 => self.torso_mesh.clone(),
+                _ => self.limb_mesh.clone(),
             };
             self.avatar.push(upload_mesh(
                 &self.device,
@@ -717,26 +766,25 @@ impl App {
                 &mesh,
                 [1.0, 1.0, 1.0, 1.0],
                 Mat4::IDENTITY,
-                if is_head { "play-head" } else { "play-torso" },
+                "play-part",
             ));
         }
         self.avatar.truncate(needed);
 
         for (index, character) in characters.iter().enumerate() {
-            let origin = Vec3::from_array(character.position);
-            let torso_color = if character.is_local {
-                [0.2, 0.55, 0.9, 1.0]
+            let feet = feet_from_physics(character.position);
+            let (shirt, pants) = if character.is_local {
+                ([0.16, 0.45, 0.86, 1.0], [0.18, 0.42, 0.28, 1.0])
             } else {
-                [0.25, 0.7, 0.35, 1.0]
+                ([0.22, 0.68, 0.38, 1.0], [0.28, 0.32, 0.55, 1.0])
             };
-            if let Some(head) = self.avatar.get_mut(index * 2) {
-                head.color = [1.0, 0.85, 0.7, 1.0];
-                head.model = Mat4::from_translation(origin + Vec3::new(0.0, 2.0, 0.0));
-            }
-            if let Some(torso) = self.avatar.get_mut(index * 2 + 1) {
-                torso.color = torso_color;
-                torso.model =
-                    Mat4::from_translation(origin) * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
+            let models = classic_models(feet);
+            let colors = classic_colors(shirt, pants);
+            for part in 0..CLASSIC_PARTS {
+                if let Some(mesh) = self.avatar.get_mut(index * CLASSIC_PARTS + part) {
+                    mesh.model = models[part];
+                    mesh.color = colors[part];
+                }
             }
         }
     }
@@ -748,10 +796,10 @@ impl App {
                 .into_iter()
                 .find(|character| character.is_local)
             {
-                return Vec3::from_array(local.position);
+                return feet_from_physics(local.position) + Vec3::new(0.0, 3.15, 0.0);
             }
         }
-        Vec3::new(0.0, 3.0, 0.0)
+        Vec3::new(0.0, 3.15, 0.0)
     }
 
     fn apply_held_movement(&self) {
@@ -780,18 +828,15 @@ impl App {
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        let dt = self.last.elapsed().as_secs_f32();
-        self.last = Instant::now();
-        self.time = (self.time + dt * 0.02).rem_euclid(1.0);
-        let tint = sky_tint(self.time);
-        let light = sun_dir(self.time);
+        let tint = [1.0, 1.0, 1.0, 1.0];
+        let light = Vec3::new(-0.35, 0.85, 0.40).normalize();
 
         self.sync_play_avatars();
         let focus = self.camera_focus();
         let eye = Vec3::new(
-            focus.x + self.yaw.sin() * 12.0,
-            focus.y + 3.0 + self.pitch * 4.0,
-            focus.z + self.yaw.cos() * 12.0,
+            focus.x + self.yaw.sin() * 11.0,
+            focus.y + 1.8 + self.pitch * 3.0,
+            focus.z + self.yaw.cos() * 11.0,
         );
         let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
         let proj = Mat4::perspective_rh(
@@ -863,7 +908,7 @@ impl App {
             pass.draw(0..self.ground_vc, 0..1);
 
             pass.set_pipeline(&self.lit_pipe);
-            for part in &self.avatar {
+            for part in self.scenery.iter().chain(self.avatar.iter()) {
                 let u = LitU {
                     view_proj: vp.to_cols_array_2d(),
                     model: part.model.to_cols_array_2d(),
@@ -965,7 +1010,7 @@ pub fn run_windowed_play(play: Arc<PlayBridge>) {
 
 #[cfg(test)]
 mod tests {
-    use super::movement_from_keys;
+    use super::{classic_models, feet_from_physics, movement_from_keys};
 
     #[test]
     fn wasd_maps_to_clamped_axes() {
@@ -973,5 +1018,17 @@ mod tests {
         assert_eq!(movement_from_keys(false, false, false, true), (1.0, 0.0));
         let (x, z) = movement_from_keys(true, false, false, true);
         assert!((x * x + z * z - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn classic_body_stands_on_the_feet() {
+        let feet = feet_from_physics([0.0, 0.85, 0.0]);
+        assert!((feet.y - 0.0).abs() < 1e-5);
+        let models = classic_models(feet);
+        let head = models[0].to_scale_rotation_translation().2;
+        let left_leg = models[4].to_scale_rotation_translation().2;
+        assert!((head.y - 4.6).abs() < 1e-4);
+        assert!((left_leg.y - 1.0).abs() < 1e-4);
+        assert!(head.y > left_leg.y);
     }
 }
