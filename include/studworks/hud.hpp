@@ -25,7 +25,20 @@ struct HudFrame {
     const char* quality_label = "High";
     unsigned fps_cap = 60;
     float health = 1.0f;
+    bool touch_controls = false;
+    float stick_cx = 0;
+    float stick_cy = 0;
+    float stick_radius = 0;
+    float stick_knob_x = 0;
+    float stick_knob_y = 0;
+    float jump_cx = 0;
+    float jump_cy = 0;
+    float jump_radius = 0;
+    bool jump_down = false;
 };
+
+void hud_set_safe_area(float left, float top, float right, float bottom);
+void hud_set_scale(float scale);
 
 bool menu_button_contains(float x, float y);
 bool chat_button_contains(float x, float y);

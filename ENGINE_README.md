@@ -2,7 +2,7 @@
 
 Copyrighted proprietary C++ engine for Studworks.
 
-The primary build is CMake. Remaining Rust crates support only the legacy iOS client and are not required to build `Studworks.exe`.
+The primary build is CMake. Windows uses `Studworks.exe`. iOS uses the same C++ engine as `Studworks.app`.
 
 ## Build
 
@@ -14,6 +14,17 @@ cmake --build build --config Release
 ```
 
 Windows Release output is `build/Release/Studworks.exe`. Place `SDL2.dll` and, for audio, the official FMOD `fmod.dll` next to the executable.
+
+iOS simulator build:
+
+```bash
+cmake -S . -B build-ios-sim -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_SYSROOT=iphonesimulator \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+cmake --build build-ios-sim --config Release --target Studworks
+```
 
 ## Run
 

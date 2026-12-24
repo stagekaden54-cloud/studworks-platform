@@ -11,6 +11,7 @@
 - `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after movement to x=16.
 - MinGW cross-compile produced `build-win/Studworks.exe` and `build-win/StudworksServer.exe`.
 - GitHub Actions `windows-latest` built `Studworks.exe`, ran the C++ tests and `--headless`, and uploaded the Windows artifact.
+- The C++ iOS simulator app launched on iPhone 27.2 and rendered the local play scene with touch controls.
 
 ## Implemented but not tested
 
@@ -28,7 +29,7 @@
 
 - C++ Luau VM.
 - WebP decode.
-- C++ iOS client.
+- iOS device runtime on physical hardware. The device `.app` is built unsigned in CI.
 - Windows 7 build or test.
 - Production accounts, website, and backend APIs.
 

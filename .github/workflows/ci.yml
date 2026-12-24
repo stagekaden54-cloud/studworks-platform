@@ -84,27 +84,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Configure iOS simulator
+        run: |
+          cmake -S . -B build-ios-sim -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
 
       - name: Build iOS simulator client
-        run: cargo build --release --target aarch64-apple-ios-sim -p studworks-ios-client --bin StudworksPlayer
+        run: cmake --build build-ios-sim --config Release --target Studworks
+
+      - name: Configure iOS device
+        run: |
+          cmake -S . -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
 
       - name: Build iOS device client
-        run: cargo build --release --target aarch64-apple-ios -p studworks-ios-client --bin StudworksPlayer
+        run: cmake --build build-ios --config Release --target Studworks
 
       - name: Verify iOS client outputs
         run: |
-          test -f target/aarch64-apple-ios-sim/release/StudworksPlayer
-          test -f target/aarch64-apple-ios/release/StudworksPlayer
-          ls -lh target/aarch64-apple-ios-sim/release/StudworksPlayer target/aarch64-apple-ios/release/StudworksPlayer
+          test -d build-ios-sim/Release-iphonesimulator/Studworks.app
+          test -d build-ios/Release-iphoneos/Studworks.app
+          test -f build-ios-sim/Release-iphonesimulator/Studworks.app/Studworks
+          test -f build-ios/Release-iphoneos/Studworks.app/Studworks
+          test -d build-ios-sim/Release-iphonesimulator/Studworks.app/content
+          ls -lh build-ios-sim/Release-iphonesimulator/Studworks.app/Studworks build-ios/Release-iphoneos/Studworks.app/Studworks
 
-      - name: Upload iOS client binaries
+      - name: Upload iOS client apps
         uses: actions/upload-artifact@v4
         with:
           name: Studworks-iOS
           path: |
-            target/aarch64-apple-ios-sim/release/StudworksPlayer
-            target/aarch64-apple-ios/release/StudworksPlayer
+            build-ios-sim/Release-iphonesimulator/Studworks.app
+            build-ios/Release-iphoneos/Studworks.app
           if-no-files-found: error

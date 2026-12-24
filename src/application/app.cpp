@@ -84,6 +84,12 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
     InputState input;
     input.width = 1280;
     input.height = 720;
+    int draw_w = 1280;
+    int draw_h = 720;
+    SDL_GL_GetDrawableSize(platform.window(), &draw_w, &draw_h);
+    input.width = draw_w;
+    input.height = draw_h;
+    renderer.resize(input.width, input.height);
     ClientView view;
     float yaw = 0.0f;
     float pitch = -0.18f;
@@ -119,9 +125,15 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
         if (input.fullscreen_toggle) {
             platform.set_fullscreen(!platform.fullscreen());
         }
+        hud_set_safe_area(input.safe_left, input.safe_top, input.safe_right, input.safe_bottom);
+        hud_set_scale(input.pixel_scale);
         if (input.right_down) {
             yaw -= input.mouse_dx * 0.005f;
             pitch = clampf(pitch - input.mouse_dy * 0.004f, -1.15f, 0.45f);
+        }
+        if (input.touch_controls && (input.look_dx != 0.0f || input.look_dy != 0.0f)) {
+            yaw -= input.look_dx * 0.005f;
+            pitch = clampf(pitch - input.look_dy * 0.004f, -1.15f, 0.45f);
         }
         if (input.left_pressed) {
             if (menu_button_contains(input.mouse_x, input.mouse_y)) {
@@ -130,7 +142,7 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
             } else if (chat_button_contains(input.mouse_x, input.mouse_y)) {
                 chat_open = !chat_open;
             } else if (menu_open) {
-                const float panel_y = 16.0f + 44.0f + 8.0f;
+                const float panel_y = input.safe_top + (16.0f + 44.0f + 8.0f) * input.pixel_scale;
                 if (input.mouse_y >= panel_y && input.mouse_y <= panel_y + 28.0f) {
                     menu_tab = menu_tab_at(input.mouse_x, input.mouse_y);
                 } else if (menu_tab == MenuTab::Settings && settings_quality_contains(input.mouse_x, input.mouse_y)) {
@@ -215,14 +227,19 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
         float move_x = 0;
         float move_z = 0;
         movement_from_keys(input.key_w, input.key_s, input.key_a, input.key_d, move_x, move_z);
+        if (input.touch_controls && (input.touch_move_x != 0.0f || input.touch_move_z != 0.0f)) {
+            move_x = input.touch_move_x;
+            move_z = input.touch_move_z;
+        }
         float world_x = 0;
         float world_z = 0;
         camera_relative_move(move_x, move_z, yaw, world_x, world_z);
-        const bool jump = input.key_space && !jump_was_down;
+        const bool jump_down = input.key_space || input.touch_jump;
+        const bool jump = jump_down && !jump_was_down;
         if (jump) {
             audio.play(SoundId::Jump);
         }
-        jump_was_down = input.key_space;
+        jump_was_down = jump_down;
 
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::chrono::duration<float>(now - last).count();
@@ -260,6 +277,16 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
         hud.chat_draft = chat_draft.c_str();
         hud.quality_label = quality_label(quality);
         hud.fps_cap = fps_cap;
+        hud.touch_controls = input.touch_controls;
+        hud.stick_cx = input.stick_cx;
+        hud.stick_cy = input.stick_cy;
+        hud.stick_radius = input.stick_radius;
+        hud.stick_knob_x = input.stick_knob_x;
+        hud.stick_knob_y = input.stick_knob_y;
+        hud.jump_cx = input.jump_cx;
+        hud.jump_cy = input.jump_cy;
+        hud.jump_radius = input.jump_radius;
+        hud.jump_down = input.touch_jump;
         renderer.draw(characters_from_view(view), yaw, pitch, distance, dt, hud);
         platform.set_title("Studworks — " + status);
         platform.swap();

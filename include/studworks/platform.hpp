@@ -36,6 +36,25 @@ struct InputState {
     bool key_down = false;
     bool fullscreen_toggle = false;
     std::string text;
+    bool touch_controls = false;
+    float touch_move_x = 0;
+    float touch_move_z = 0;
+    bool touch_jump = false;
+    float look_dx = 0;
+    float look_dy = 0;
+    float stick_cx = 0;
+    float stick_cy = 0;
+    float stick_radius = 0;
+    float stick_knob_x = 0;
+    float stick_knob_y = 0;
+    float jump_cx = 0;
+    float jump_cy = 0;
+    float jump_radius = 0;
+    float safe_left = 0;
+    float safe_top = 0;
+    float safe_right = 0;
+    float safe_bottom = 0;
+    float pixel_scale = 1;
 };
 
 class Platform {
@@ -57,5 +76,7 @@ private:
 };
 
 std::string find_content_dir();
+void touch_stick_vector(float dx, float dy, float radius, float& move_x, float& move_z);
+void platform_safe_insets(float& left, float& top, float& right, float& bottom);
 
 }  // namespace studworks

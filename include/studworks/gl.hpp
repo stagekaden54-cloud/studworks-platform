@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 namespace studworks {
 
@@ -9,6 +10,7 @@ using GlProc = void*;
 using GlGetProc = void* (*)(const char*);
 bool load_gl(GlGetProc get_proc);
 const char* gl_error_string();
+std::string gl_shader_source(const char* body);
 
 using GLenum = unsigned int;
 using GLboolean = unsigned char;
@@ -61,6 +63,8 @@ constexpr GLenum GL_INFO_LOG_LENGTH = 0x8B84;
 constexpr GLenum GL_VIEWPORT = 0x0BA2;
 constexpr GLenum GL_CULL_FACE = 0x0B44;
 constexpr GLenum GL_BACK = 0x0405;
+constexpr GLenum GL_FRAMEBUFFER_BINDING = 0x8CA6;
+constexpr GLenum GL_RENDERBUFFER_BINDING = 0x8CA7;
 
 extern void (*glViewport)(GLint, GLint, GLsizei, GLsizei);
 extern void (*glClearColor)(GLfloat, GLfloat, GLfloat, GLfloat);
@@ -116,5 +120,11 @@ extern GLenum (*glCheckFramebufferStatus)(GLenum);
 extern void (*glDeleteFramebuffers)(GLsizei, const GLuint*);
 extern void (*glDeleteRenderbuffers)(GLsizei, const GLuint*);
 extern GLenum (*glGetError)();
+extern void (*glGetIntegerv)(GLenum, GLint*);
+extern void (*glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*);
+unsigned gl_default_framebuffer();
+void gl_capture_default_framebuffer();
+void gl_bind_default_framebuffer();
+void gl_bind_default_renderbuffer();
 
 }  // namespace studworks
