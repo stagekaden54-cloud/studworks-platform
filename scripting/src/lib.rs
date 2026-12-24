@@ -1,16 +1,18 @@
 //! Sandboxed Luau runtime integration for Studworks.
 //!
-//! Each runtime owns one Luau VM. Engine APIs are intentionally not exposed here;
-//! they should be registered later through narrow, permission-checked bindings.
+//! Engine APIs are opt-in. A host must explicitly bind a world and choose
+//! script permissions. Mutations never write the world from the VM; they enqueue
+//! commands that the authoritative host applies after validation.
 
 use std::error::Error;
 use std::fmt;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 
-use mlua::{Error as LuaError, Lua, MultiValue, VmState};
+use mlua::{Error as LuaError, Lua, MultiValue, UserData, UserDataMethods, VmState};
+use studworks_engine_core::{Entity, Part, Transform, World};
 
 /// Resource limits applied to one script runtime.
 #[derive(Clone, Debug)]
@@ -33,6 +35,157 @@ impl Default for RuntimeConfig {
             max_source_bytes: 256 * 1024,
             max_interrupts_per_execution: 10_000,
         }
+    }
+}
+
+/// Permissions granted when a world is exposed to a script.
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptPermissions {
+    /// Allow reading the world and part properties.
+    pub can_read_world: bool,
+    /// Allow requesting new parts.
+    pub can_create_parts: bool,
+    /// Allow requesting property changes on existing parts.
+    pub can_modify_parts: bool,
+    /// Maximum number of parts this runtime may create over its lifetime.
+    pub max_created_parts: usize,
+}
+
+impl Default for ScriptPermissions {
+    fn default() -> Self {
+        Self {
+            can_read_world: true,
+            can_create_parts: false,
+            can_modify_parts: false,
+            max_created_parts: 0,
+        }
+    }
+}
+
+/// One server-authoritative world mutation requested by a script.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorldCommand {
+    CreatePart { name: String, anchored: bool },
+    SetAnchored { entity: Entity, anchored: bool },
+    SetPosition { entity: Entity, position: [f32; 3] },
+}
+
+/// Apply one validated command to the authoritative world.
+pub fn apply_world_command(world: &mut World, command: &WorldCommand) -> Result<(), ScriptError> {
+    match command {
+        WorldCommand::CreatePart { name, anchored } => world
+            .spawn_part(Part::new(name.clone(), *anchored), Transform::default())
+            .map(|_| ())
+            .map_err(|error| ScriptError::new(format!("could not create part: {error:?}"))),
+        WorldCommand::SetAnchored { entity, anchored } => {
+            let part = world
+                .part_mut(*entity)
+                .ok_or_else(|| ScriptError::new("part no longer exists"))?;
+            part.set_anchored(*anchored);
+            Ok(())
+        }
+        WorldCommand::SetPosition { entity, position } => {
+            if !position.iter().all(|value| value.is_finite()) {
+                return Err(ScriptError::new(
+                    "position components must be finite numbers",
+                ));
+            }
+            let mut transform = *world
+                .transform(*entity)
+                .ok_or_else(|| ScriptError::new("part no longer exists"))?;
+            transform.position = *position;
+            if world.set_transform(*entity, transform) {
+                Ok(())
+            } else {
+                Err(ScriptError::new("part no longer exists"))
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PartHandle {
+    world: Arc<Mutex<World>>,
+    commands: Arc<Mutex<Vec<WorldCommand>>>,
+    entity: Entity,
+    can_modify: bool,
+}
+
+impl UserData for PartHandle {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("Name", |_, this, ()| {
+            let world = this
+                .world
+                .lock()
+                .map_err(|_| LuaError::RuntimeError("world is unavailable".to_owned()))?;
+            let part = world
+                .part(this.entity)
+                .ok_or_else(|| LuaError::RuntimeError("part no longer exists".to_owned()))?;
+            Ok(part.name().to_owned())
+        });
+
+        methods.add_method("IsAnchored", |_, this, ()| {
+            let world = this
+                .world
+                .lock()
+                .map_err(|_| LuaError::RuntimeError("world is unavailable".to_owned()))?;
+            let part = world
+                .part(this.entity)
+                .ok_or_else(|| LuaError::RuntimeError("part no longer exists".to_owned()))?;
+            Ok(part.is_anchored())
+        });
+
+        methods.add_method("GetPosition", |_, this, ()| {
+            let world = this
+                .world
+                .lock()
+                .map_err(|_| LuaError::RuntimeError("world is unavailable".to_owned()))?;
+            let transform = world
+                .transform(this.entity)
+                .ok_or_else(|| LuaError::RuntimeError("part no longer exists".to_owned()))?;
+            Ok((
+                transform.position[0],
+                transform.position[1],
+                transform.position[2],
+            ))
+        });
+
+        methods.add_method("SetAnchored", |_, this, anchored: bool| {
+            if !this.can_modify {
+                return Err(LuaError::RuntimeError(
+                    "script lacks permission to modify parts".to_owned(),
+                ));
+            }
+            this.commands
+                .lock()
+                .map_err(|_| LuaError::RuntimeError("command queue is unavailable".to_owned()))?
+                .push(WorldCommand::SetAnchored {
+                    entity: this.entity,
+                    anchored,
+                });
+            Ok(())
+        });
+
+        methods.add_method("SetPosition", |_, this, (x, y, z): (f32, f32, f32)| {
+            if !this.can_modify {
+                return Err(LuaError::RuntimeError(
+                    "script lacks permission to modify parts".to_owned(),
+                ));
+            }
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return Err(LuaError::RuntimeError(
+                    "position components must be finite numbers".to_owned(),
+                ));
+            }
+            this.commands
+                .lock()
+                .map_err(|_| LuaError::RuntimeError("command queue is unavailable".to_owned()))?
+                .push(WorldCommand::SetPosition {
+                    entity: this.entity,
+                    position: [x, y, z],
+                });
+            Ok(())
+        });
     }
 }
 
@@ -71,6 +224,8 @@ pub struct ScriptRuntime {
     config: RuntimeConfig,
     logs: Arc<Mutex<Vec<String>>>,
     interrupt_count: Arc<AtomicU64>,
+    commands: Arc<Mutex<Vec<WorldCommand>>>,
+    bound_world: Option<Arc<Mutex<World>>>,
 }
 
 impl ScriptRuntime {
@@ -132,7 +287,133 @@ impl ScriptRuntime {
             config,
             logs,
             interrupt_count,
+            commands: Arc::new(Mutex::new(Vec::new())),
+            bound_world: None,
         })
+    }
+
+    /// Bind a world as the Luau global `workspace`.
+    ///
+    /// Permissions default to read-only. Mutations enqueue commands; call
+    /// [`Self::apply_pending`] on the authoritative host to commit them.
+    pub fn bind_world(
+        &mut self,
+        world: Arc<Mutex<World>>,
+        permissions: ScriptPermissions,
+    ) -> Result<(), ScriptError> {
+        let workspace = self
+            .lua
+            .create_table()
+            .map_err(|error| ScriptError::new(error.to_string()))?;
+
+        if permissions.can_read_world {
+            let count_world = Arc::clone(&world);
+            let get_part_count = self
+                .lua
+                .create_function(move |_, ()| {
+                    let world = count_world
+                        .lock()
+                        .map_err(|_| LuaError::RuntimeError("world is unavailable".to_owned()))?;
+                    Ok(world.part_count())
+                })
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+            workspace
+                .set("GetPartCount", get_part_count)
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+
+            let lookup_world = Arc::clone(&world);
+            let lookup_commands = Arc::clone(&self.commands);
+            let can_modify = permissions.can_modify_parts;
+            let get_part = self
+                .lua
+                .create_function(move |lua, (_workspace, index): (mlua::Table, usize)| {
+                    if index == 0 {
+                        return Ok(None);
+                    }
+                    let world = lookup_world
+                        .lock()
+                        .map_err(|_| LuaError::RuntimeError("world is unavailable".to_owned()))?;
+                    let Some((entity, _, _)) = world.iter().nth(index - 1) else {
+                        return Ok(None);
+                    };
+                    drop(world);
+                    let handle = PartHandle {
+                        world: Arc::clone(&lookup_world),
+                        commands: Arc::clone(&lookup_commands),
+                        entity,
+                        can_modify,
+                    };
+                    lua.create_userdata(handle).map(Some)
+                })
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+            workspace
+                .set("GetPart", get_part)
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+        }
+
+        if permissions.can_create_parts {
+            if permissions.max_created_parts == 0 {
+                return Err(ScriptError::new(
+                    "part creation requires a non-zero per-runtime creation limit",
+                ));
+            }
+
+            let created_count = Arc::new(AtomicUsize::new(0));
+            let creation_counter = Arc::clone(&created_count);
+            let creation_limit = permissions.max_created_parts;
+            let create_commands = Arc::clone(&self.commands);
+            let create_part = self
+                .lua
+                .create_function(
+                    move |_, (_workspace, name, anchored): (mlua::Table, String, bool)| {
+                        let previous = creation_counter.fetch_add(1, Ordering::Relaxed);
+                        if previous >= creation_limit {
+                            creation_counter.fetch_sub(1, Ordering::Relaxed);
+                            return Err(LuaError::RuntimeError(
+                                "script part-creation limit exceeded".to_owned(),
+                            ));
+                        }
+                        create_commands
+                            .lock()
+                            .map_err(|_| {
+                                LuaError::RuntimeError("command queue is unavailable".to_owned())
+                            })?
+                            .push(WorldCommand::CreatePart { name, anchored });
+                        Ok(())
+                    },
+                )
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+            workspace
+                .set("CreatePart", create_part)
+                .map_err(|error| ScriptError::new(error.to_string()))?;
+        }
+
+        self.lua
+            .globals()
+            .set("workspace", workspace)
+            .map_err(|error| ScriptError::new(error.to_string()))?;
+        self.bound_world = Some(world);
+        Ok(())
+    }
+
+    /// Apply queued script commands to the bound authoritative world.
+    pub fn apply_pending(&self) -> Result<usize, ScriptError> {
+        let Some(world) = self.bound_world.as_ref() else {
+            return Ok(0);
+        };
+        let commands = self
+            .commands
+            .lock()
+            .map_err(|_| ScriptError::new("command queue is unavailable"))?
+            .drain(..)
+            .collect::<Vec<_>>();
+        let mut world = world
+            .lock()
+            .map_err(|_| ScriptError::new("world is unavailable"))?;
+        for command in &commands {
+            apply_world_command(&mut world, command)?;
+        }
+        Ok(commands.len())
     }
 
     /// Execute source code and return the print() output.
@@ -176,7 +457,22 @@ impl ScriptRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeConfig, ScriptRuntime};
+    use std::sync::{Arc, Mutex};
+
+    use studworks_engine_core::{Part, Transform, World};
+
+    use super::{RuntimeConfig, ScriptPermissions, ScriptRuntime};
+
+    fn test_world() -> Arc<Mutex<World>> {
+        let mut world = World::new();
+        world
+            .spawn_part(
+                Part::new("Spawn", true),
+                Transform::new([1.0, 2.0, 3.0], [0.0; 3], [1.0; 3]),
+            )
+            .unwrap();
+        Arc::new(Mutex::new(world))
+    }
 
     #[test]
     fn executes_luau_and_captures_print_output() {
@@ -220,5 +516,86 @@ mod tests {
         let runtime = ScriptRuntime::new(config).unwrap();
 
         assert!(runtime.execute("runaway", "while true do end").is_err());
+    }
+
+    #[test]
+    fn exposes_read_only_world_access_by_default() {
+        let mut runtime = ScriptRuntime::new(RuntimeConfig::default()).unwrap();
+        runtime
+            .bind_world(test_world(), ScriptPermissions::default())
+            .unwrap();
+
+        let output = runtime
+            .execute(
+                "read_world",
+                "local part = workspace:GetPart(1)\nprint(part:Name())\nprint(part:IsAnchored())",
+            )
+            .unwrap();
+
+        assert_eq!(output.logs.len(), 2);
+        assert!(output.logs[0].contains("Spawn"));
+        assert!(output.logs[1].contains("true"));
+        assert!(runtime
+            .execute("denied_write", "workspace:GetPart(1):SetAnchored(false)")
+            .is_err());
+    }
+
+    #[test]
+    fn queues_mutations_until_the_host_applies_them() {
+        let mut runtime = ScriptRuntime::new(RuntimeConfig::default()).unwrap();
+        let world = test_world();
+        runtime
+            .bind_world(
+                Arc::clone(&world),
+                ScriptPermissions {
+                    can_read_world: true,
+                    can_create_parts: true,
+                    can_modify_parts: true,
+                    max_created_parts: 2,
+                },
+            )
+            .unwrap();
+
+        runtime
+            .execute(
+                "world_write",
+                "workspace:GetPart(1):SetPosition(4, 5, 6)\nworkspace:GetPart(1):SetAnchored(false)",
+            )
+            .unwrap();
+
+        {
+            let world = world.lock().unwrap();
+            let (_, part, transform) = world.iter().next().unwrap();
+            assert!(part.is_anchored());
+            assert_eq!(transform.position, [1.0, 2.0, 3.0]);
+        }
+
+        assert_eq!(runtime.apply_pending().unwrap(), 2);
+        let world = world.lock().unwrap();
+        let (_, part, transform) = world.iter().next().unwrap();
+        assert!(!part.is_anchored());
+        assert_eq!(transform.position, [4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn enforces_per_runtime_part_creation_limit() {
+        let mut runtime = ScriptRuntime::new(RuntimeConfig::default()).unwrap();
+        runtime
+            .bind_world(
+                test_world(),
+                ScriptPermissions {
+                    can_create_parts: true,
+                    max_created_parts: 1,
+                    ..ScriptPermissions::default()
+                },
+            )
+            .unwrap();
+
+        assert!(runtime
+            .execute(
+                "part_limit",
+                "workspace:CreatePart('One', true)\nworkspace:CreatePart('Two', true)",
+            )
+            .is_err());
     }
 }

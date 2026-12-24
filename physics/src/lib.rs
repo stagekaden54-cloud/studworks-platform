@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use rapier3d::prelude::*;
-use studworks_engine_core::Transform;
+use studworks_engine_core::{
+    classic_hitboxes_at, hitboxes_overlap, play_scenery, ClassicHitbox, Transform,
+};
 use studworks_player_system::PlayerId;
 
 pub const WALK_SPEED: f32 = 16.0;
@@ -55,7 +57,13 @@ impl PhysicsWorld {
             query_pipeline: QueryPipeline::new(),
         };
         world.spawn_ground();
+        world.spawn_scenery();
+        world.refresh_queries();
         world
+    }
+
+    fn refresh_queries(&mut self) {
+        self.query_pipeline.update(&self.collider_set);
     }
 
     fn spawn_ground(&mut self) {
@@ -63,11 +71,29 @@ impl PhysicsWorld {
             .translation(vector![0.0, -0.5, 0.0])
             .build();
         let handle = self.rigid_body_set.insert(body);
-        let collider = ColliderBuilder::cuboid(200.0, 0.5, 200.0)
+        let collider = ColliderBuilder::cuboid(400.0, 0.5, 400.0)
             .friction(0.9)
             .build();
         self.collider_set
             .insert_with_parent(collider, handle, &mut self.rigid_body_set);
+    }
+
+    fn spawn_scenery(&mut self) {
+        for (scene_box, _) in play_scenery() {
+            let body = RigidBodyBuilder::fixed()
+                .translation(vector![
+                    scene_box.center[0],
+                    scene_box.center[1],
+                    scene_box.center[2]
+                ])
+                .build();
+            let handle = self.rigid_body_set.insert(body);
+            let collider =
+                ColliderBuilder::cuboid(scene_box.half[0], scene_box.half[1], scene_box.half[2])
+                    .build();
+            self.collider_set
+                .insert_with_parent(collider, handle, &mut self.rigid_body_set);
+        }
     }
 
     pub fn spawn_character(&mut self, player: PlayerId, transform: &Transform) {
@@ -93,6 +119,7 @@ impl PhysicsWorld {
                 _collider: coll_handle,
             },
         );
+        self.refresh_queries();
     }
 
     pub fn remove_character(&mut self, player: PlayerId) {
@@ -194,6 +221,66 @@ impl PhysicsWorld {
     pub fn character_count(&self) -> usize {
         self.characters.len()
     }
+
+    /// Move a character back to a spawn transform.
+    pub fn reset_character(&mut self, player: PlayerId, transform: &Transform) {
+        self.spawn_character(player, transform);
+    }
+
+    /// True when scenery does not block the segment between two points.
+    pub fn has_line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let origin = point![from[0], from[1], from[2]];
+        let delta = vector![to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let distance = delta.norm();
+        if distance <= 1e-4 {
+            return true;
+        }
+        let ray = Ray::new(origin, delta / distance);
+        let character_bodies: Vec<RigidBodyHandle> =
+            self.characters.values().map(|body| body.body).collect();
+        let predicate = |_handle: ColliderHandle, collider: &Collider| {
+            collider
+                .parent()
+                .map(|parent| !character_bodies.contains(&parent))
+                .unwrap_or(true)
+        };
+        let filter = QueryFilter::default()
+            .exclude_sensors()
+            .predicate(&predicate);
+        match self.query_pipeline.cast_ray(
+            &self.rigid_body_set,
+            &self.collider_set,
+            &ray,
+            distance,
+            true,
+            filter,
+        ) {
+            Some((_, toi)) => toi >= distance - 0.35,
+            None => true,
+        }
+    }
+
+    /// Classic hitboxes for a spawned character, using the physics body as the capsule center.
+    pub fn character_hitboxes(&self, player: PlayerId) -> Option<[ClassicHitbox; 6]> {
+        let transform = self.character_transform(player)?;
+        Some(classic_hitboxes_at([
+            transform.position[0],
+            transform.position[1] - 0.85,
+            transform.position[2],
+        ]))
+    }
+
+    /// Server-side overlap test between two Classic characters.
+    pub fn characters_overlap(&self, a: PlayerId, b: PlayerId) -> bool {
+        let Some(left) = self.character_hitboxes(a) else {
+            return false;
+        };
+        let Some(right) = self.character_hitboxes(b) else {
+            return false;
+        };
+        left.iter()
+            .any(|hit_a| right.iter().any(|hit_b| hitboxes_overlap(hit_a, hit_b)))
+    }
 }
 
 #[cfg(test)]
@@ -232,5 +319,34 @@ mod tests {
 
         let t = phys.character_transform(id).unwrap();
         assert!(t.position[0] > 0.5, "should walk +X, got {}", t.position[0]);
+    }
+
+    #[test]
+    fn nearby_spawns_do_not_overlap() {
+        let mut phys = PhysicsWorld::new();
+        let first = PlayerId::new(1).unwrap();
+        let second = PlayerId::new(2).unwrap();
+        phys.spawn_character(first, &Transform::new([0.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        phys.spawn_character(second, &Transform::new([6.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        assert!(!phys.characters_overlap(first, second));
+    }
+
+    #[test]
+    fn scenery_blocks_line_of_sight_through_a_building() {
+        let phys = PhysicsWorld::new();
+        assert!(!phys.has_line_of_sight([14.0, 2.0, -8.0], [14.0, 2.0, -24.0]));
+        assert!(phys.has_line_of_sight([0.0, 3.0, 0.0], [6.0, 3.0, 0.0]));
+    }
+
+    #[test]
+    fn character_capsules_do_not_block_line_of_sight() {
+        let mut phys = PhysicsWorld::new();
+        let first = PlayerId::new(1).unwrap();
+        let second = PlayerId::new(2).unwrap();
+        phys.spawn_character(first, &Transform::new([0.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        phys.spawn_character(second, &Transform::new([6.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        let from = phys.character_transform(first).unwrap().position;
+        let to = phys.character_transform(second).unwrap().position;
+        assert!(phys.has_line_of_sight(from, to));
     }
 }

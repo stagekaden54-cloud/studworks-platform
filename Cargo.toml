@@ -11,6 +11,8 @@ members = [
     "scripting",
     "audio",
     "asset-pipeline",
+    "studio",
+    "ios-client",
 ]
 resolver = "2"
 
@@ -20,3 +22,6 @@ rust-version = "1.75"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[patch.crates-io]
+winit = { path = "vendor/winit" }
