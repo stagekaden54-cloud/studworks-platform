@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use winit::{
     dpi::LogicalSize,
-    event::{ElementState, Event, KeyEvent, MouseButton, WindowEvent},
+    event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::EventLoop,
     keyboard::{KeyCode, PhysicalKey},
     window::WindowBuilder,
@@ -527,6 +527,7 @@ struct App {
     last_frame: Instant,
     cursor: (f32, f32),
     menu_open: bool,
+    list_scroll: usize,
 }
 
 impl App {
@@ -866,6 +867,7 @@ impl App {
             last_frame: Instant::now(),
             cursor: (0.0, 0.0),
             menu_open: false,
+            list_scroll: 0,
         }
     }
 
@@ -1086,6 +1088,7 @@ impl App {
                 self.play.is_some(),
                 self.menu_open,
                 &roster,
+                self.list_scroll,
             );
         }
 
@@ -1121,6 +1124,20 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                 } => {
                     if play.is_some() && menu_button_contains(app.cursor.0, app.cursor.1) {
                         app.menu_open = !app.menu_open;
+                        app.list_scroll = 0;
+                    }
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    if app.menu_open {
+                        let step = match delta {
+                            MouseScrollDelta::LineDelta(_, y) => y,
+                            MouseScrollDelta::PixelDelta(pos) => pos.y as f32 / 40.0,
+                        };
+                        if step < 0.0 {
+                            app.list_scroll = app.list_scroll.saturating_add(1);
+                        } else if step > 0.0 {
+                            app.list_scroll = app.list_scroll.saturating_sub(1);
+                        }
                     }
                 }
                 WindowEvent::KeyboardInput {

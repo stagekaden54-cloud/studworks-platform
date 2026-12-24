@@ -368,8 +368,8 @@ impl Hud {
         let font_view = font
             ._tex
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut glyph_slots = Vec::with_capacity(256);
-        for index in 0..256 {
+        let mut glyph_slots = Vec::with_capacity(2048);
+        for index in 0..2048 {
             let ub = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("glyph-u"),
                 size: std::mem::size_of::<UiUniform>() as u64,
@@ -408,8 +408,8 @@ impl Hud {
         let badge_view = windows_badge
             ._tex
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut badge_slots = Vec::with_capacity(32);
-        for _ in 0..32 {
+        let mut badge_slots = Vec::with_capacity(128);
+        for _ in 0..128 {
             let ub = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("badge-u"),
                 size: std::mem::size_of::<UiUniform>() as u64,
@@ -582,6 +582,7 @@ impl Hud {
         show_menu: bool,
         menu_open: bool,
         roster: &[HudRosterRow],
+        list_scroll: usize,
     ) {
         pass.set_pipeline(&self.pipeline);
         self.glyph_cursor.set(0);
@@ -701,8 +702,18 @@ impl Hud {
             if menu_open {
                 let row_h = 28.0;
                 let panel_w = 250.0;
-                let panel_h = 36.0 + roster.len().max(1) as f32 * row_h;
                 let panel_y = MENU_Y + MENU_SIZE + 8.0;
+                let max_rows = (((screen_h - panel_y - 48.0) / row_h).floor() as usize).max(1);
+                let start = list_scroll.min(roster.len().saturating_sub(1));
+                let remaining = roster.len().saturating_sub(start);
+                let visible = remaining.min(max_rows);
+                let hidden = remaining.saturating_sub(visible);
+                let shown = if roster.is_empty() {
+                    1
+                } else {
+                    visible + usize::from(hidden > 0)
+                };
+                let panel_h = 36.0 + shown as f32 * row_h;
                 self.draw_sprite(
                     queue,
                     pass,
@@ -737,7 +748,7 @@ impl Hud {
                         screen_h,
                     );
                 }
-                for (index, row) in roster.iter().enumerate() {
+                for (index, row) in roster.iter().skip(start).take(visible).enumerate() {
                     let y = panel_y + 36.0 + index as f32 * row_h;
                     let end = self.draw_text(
                         queue,
@@ -761,6 +772,19 @@ impl Hud {
                             screen_h,
                         );
                     }
+                }
+                if hidden > 0 {
+                    let label = format!("+{hidden}");
+                    self.draw_text(
+                        queue,
+                        pass,
+                        &label,
+                        MENU_X + 12.0,
+                        panel_y + 36.0 + visible as f32 * row_h,
+                        2.0,
+                        screen_w,
+                        screen_h,
+                    );
                 }
             }
         }
