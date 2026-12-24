@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use studworks_net_proto::{ClientMessage, ClientView, WireEnvelope};
+use studworks_net_proto::{ClientMessage, ClientPlatform, ClientView, WireEnvelope};
 use studworks_net_transport::{connect, send_client, FrameReader};
-use studworks_rendering::{run_windowed_play, PlayBridge, PlayCharacter};
+use studworks_rendering::{run_windowed_play, PlayBridge, PlayCharacter, PlayRosterEntry};
 
 fn required_join_token() -> String {
     std::env::var("STUDWORKS_JOIN_TOKEN")
@@ -19,8 +19,19 @@ fn characters_from_view(view: &ClientView) -> Vec<PlayCharacter> {
     view.characters()
         .into_iter()
         .map(|character| PlayCharacter {
+            player_id: character.player_id.get(),
             position: character.transform.position,
             is_local: view.local_player == Some(character.player_id),
+        })
+        .collect()
+}
+
+fn roster_from_view(view: &ClientView) -> Vec<PlayRosterEntry> {
+    view.roster
+        .iter()
+        .map(|entry| PlayRosterEntry {
+            username: entry.username.clone(),
+            show_windows_badge: entry.platform == ClientPlatform::Windows,
         })
         .collect()
 }
@@ -70,6 +81,7 @@ async fn run_network_session(
         ClientMessage::Join {
             username,
             join_token,
+            platform: ClientPlatform::current(),
         },
     )
     .await
@@ -102,6 +114,7 @@ async fn run_network_session(
                             break;
                         }
                         play.set_characters(characters_from_view(&view));
+                        play.set_roster(roster_from_view(&view));
                         if view.local_character().is_some() {
                             play.set_status("Playing");
                         }
@@ -155,6 +168,7 @@ pub fn run_join_smoke(addr: &str, username: &str) {
             ClientMessage::Join {
                 username: username.to_string(),
                 join_token,
+                platform: ClientPlatform::current(),
             },
         )
         .await

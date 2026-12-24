@@ -1,15 +1,16 @@
 //! Windowed client: sky, studded baseplate, six-part Classic body, HUD, and look.
 
-use crate::hud::Hud;
+use crate::hud::{menu_button_contains, Hud, HudRosterRow};
 use crate::mesh::{load_mesh_file, unit_cube, LitVertex, LoadedMesh};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use winit::{
     dpi::LogicalSize,
-    event::{ElementState, Event, KeyEvent, WindowEvent},
+    event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::EventLoop,
     keyboard::{KeyCode, PhysicalKey},
     window::WindowBuilder,
@@ -18,8 +19,16 @@ use winit::{
 /// One character the play window should draw from server-authoritative state.
 #[derive(Clone, Copy, Debug)]
 pub struct PlayCharacter {
+    pub player_id: u64,
     pub position: [f32; 3],
     pub is_local: bool,
+}
+
+/// One roster row shown in the player list. The badge flag comes from the server.
+#[derive(Clone, Debug)]
+pub struct PlayRosterEntry {
+    pub username: String,
+    pub show_windows_badge: bool,
 }
 
 /// Latest local movement request collected from the play window.
@@ -32,6 +41,7 @@ pub struct PlayControls {
 
 struct PlayInner {
     characters: Vec<PlayCharacter>,
+    roster: Vec<PlayRosterEntry>,
     controls: PlayControls,
     status: String,
     jump_held: bool,
@@ -47,6 +57,7 @@ impl PlayBridge {
         Self {
             inner: Mutex::new(PlayInner {
                 characters: Vec::new(),
+                roster: Vec::new(),
                 controls: PlayControls::default(),
                 status: "Connecting".to_owned(),
                 jump_held: false,
@@ -58,6 +69,19 @@ impl PlayBridge {
         if let Ok(mut inner) = self.inner.lock() {
             inner.characters = characters;
         }
+    }
+
+    pub fn set_roster(&self, roster: Vec<PlayRosterEntry>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.roster = roster;
+        }
+    }
+
+    pub fn roster(&self) -> Vec<PlayRosterEntry> {
+        self.inner
+            .lock()
+            .map(|inner| inner.roster.clone())
+            .unwrap_or_default()
     }
 
     pub fn set_status(&self, status: impl Into<String>) {
@@ -146,26 +170,117 @@ fn feet_from_physics(position: [f32; 3]) -> Vec3 {
     Vec3::new(position[0], position[1] - 0.85, position[2])
 }
 
-fn classic_models(feet: Vec3) -> [Mat4; CLASSIC_PARTS] {
-    let limb = Mat4::from_scale(Vec3::new(0.5, 1.0, 0.5));
+#[derive(Clone, Copy)]
+struct BodyPose {
+    yaw: f32,
+    swing: f32,
+    jump: f32,
+}
+
+impl BodyPose {
+    fn idle() -> Self {
+        Self {
+            yaw: 0.0,
+            swing: 0.0,
+            jump: 0.0,
+        }
+    }
+}
+
+struct BodyAnim {
+    last: Vec3,
+    yaw: f32,
+    phase: f32,
+    speed: f32,
+}
+
+fn swung_part(root: Mat4, pivot: Vec3, center: Vec3, scale: Vec3, swing: f32) -> Mat4 {
+    root * Mat4::from_translation(pivot)
+        * Mat4::from_rotation_x(swing)
+        * Mat4::from_translation(center - pivot)
+        * Mat4::from_scale(scale)
+}
+
+fn classic_models(feet: Vec3, pose: BodyPose) -> [Mat4; CLASSIC_PARTS] {
+    let root = Mat4::from_translation(feet) * Mat4::from_rotation_y(pose.yaw);
+    let arm_scale = Vec3::new(0.5, 1.0, 0.5);
+    let leg_scale = Vec3::new(0.46, 1.0, 0.5);
+    let walk = pose.swing * (1.0 - pose.jump);
+    let left_arm = walk - pose.jump * 1.15;
+    let right_arm = -walk - pose.jump * 1.15;
+    let left_leg = -walk - pose.jump * 0.35;
+    let right_leg = walk - pose.jump * 0.35;
+    let face =
+        |offset: Vec3, scale: Vec3| root * Mat4::from_translation(offset) * Mat4::from_scale(scale);
     [
-        Mat4::from_translation(feet + Vec3::new(0.0, 4.6, 0.0)),
-        Mat4::from_translation(feet + Vec3::new(0.0, 3.0, 0.0)),
-        Mat4::from_translation(feet + Vec3::new(-1.5, 3.0, 0.0)) * limb,
-        Mat4::from_translation(feet + Vec3::new(1.5, 3.0, 0.0)) * limb,
-        Mat4::from_translation(feet + Vec3::new(-0.52, 1.0, 0.0))
-            * Mat4::from_scale(Vec3::new(0.46, 1.0, 0.5)),
-        Mat4::from_translation(feet + Vec3::new(0.52, 1.0, 0.0))
-            * Mat4::from_scale(Vec3::new(0.46, 1.0, 0.5)),
+        root * Mat4::from_translation(Vec3::new(0.0, 4.6, 0.0)),
+        root * Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0)),
+        swung_part(
+            root,
+            Vec3::new(-1.5, 3.5, 0.0),
+            Vec3::new(-1.5, 3.0, 0.0),
+            arm_scale,
+            left_arm,
+        ),
+        swung_part(
+            root,
+            Vec3::new(1.5, 3.5, 0.0),
+            Vec3::new(1.5, 3.0, 0.0),
+            arm_scale,
+            right_arm,
+        ),
+        swung_part(
+            root,
+            Vec3::new(-0.52, 1.5, 0.0),
+            Vec3::new(-0.52, 1.0, 0.0),
+            leg_scale,
+            left_leg,
+        ),
+        swung_part(
+            root,
+            Vec3::new(0.52, 1.5, 0.0),
+            Vec3::new(0.52, 1.0, 0.0),
+            leg_scale,
+            right_leg,
+        ),
         Mat4::from_translation(feet + Vec3::new(0.0, 0.03, 0.0))
             * Mat4::from_scale(Vec3::new(1.5, 0.03, 1.1)),
-        Mat4::from_translation(feet + Vec3::new(-0.22, 4.68, -0.58))
-            * Mat4::from_scale(Vec3::new(0.08, 0.08, 0.04)),
-        Mat4::from_translation(feet + Vec3::new(0.22, 4.68, -0.58))
-            * Mat4::from_scale(Vec3::new(0.08, 0.08, 0.04)),
-        Mat4::from_translation(feet + Vec3::new(0.0, 4.38, -0.58))
-            * Mat4::from_scale(Vec3::new(0.16, 0.04, 0.04)),
+        face(Vec3::new(-0.22, 4.68, -0.58), Vec3::new(0.08, 0.08, 0.04)),
+        face(Vec3::new(0.22, 4.68, -0.58), Vec3::new(0.08, 0.08, 0.04)),
+        face(Vec3::new(0.0, 4.38, -0.58), Vec3::new(0.16, 0.04, 0.04)),
     ]
+}
+
+fn step_body_anim(anim: &mut BodyAnim, feet: Vec3, dt: f32) -> BodyPose {
+    let dt = dt.clamp(0.0, 0.1);
+    let delta = feet - anim.last;
+    anim.last = feet;
+    let horiz = Vec3::new(delta.x, 0.0, delta.z).length();
+    let instant = if dt > 0.0 { horiz / dt } else { 0.0 };
+    anim.speed = anim.speed * 0.82 + instant * 0.18;
+    let speed = anim.speed;
+    let vertical = if dt > 0.0 { delta.y / dt } else { 0.0 };
+    if horiz > 0.002 {
+        anim.yaw = (-delta.x).atan2(-delta.z);
+    }
+    if speed > 0.35 {
+        anim.phase += dt * (8.0 + speed * 0.4);
+    }
+    let jump = if feet.y > 0.12 || vertical > 1.2 {
+        1.0
+    } else {
+        0.0
+    };
+    let swing = if jump > 0.5 {
+        0.0
+    } else {
+        anim.phase.sin() * (speed / 6.0).clamp(0.0, 1.0) * 1.05
+    };
+    BodyPose {
+        yaw: anim.yaw,
+        swing,
+        jump,
+    }
 }
 
 fn classic_colors(shirt: [f32; 4], pants: [f32; 4]) -> [[f32; 4]; CLASSIC_PARTS] {
@@ -408,6 +523,11 @@ struct App {
     pitch: f32,
     play: Option<Arc<PlayBridge>>,
     held_keys: HashSet<KeyCode>,
+    body_anims: HashMap<u64, BodyAnim>,
+    last_frame: Instant,
+    cursor: (f32, f32),
+    menu_open: bool,
+    list_scroll: usize,
 }
 
 impl App {
@@ -656,7 +776,7 @@ impl App {
         let limb_mesh = unit_cube();
         let mut avatar = Vec::new();
         if play.is_none() {
-            let models = classic_models(Vec3::ZERO);
+            let models = classic_models(Vec3::ZERO, BodyPose::idle());
             let colors = classic_colors([0.16, 0.45, 0.86, 1.0], [0.18, 0.42, 0.28, 1.0]);
             for part in 0..CLASSIC_PARTS {
                 let mesh = match part {
@@ -743,6 +863,11 @@ impl App {
             pitch: -0.18,
             play,
             held_keys: HashSet::new(),
+            body_anims: HashMap::new(),
+            last_frame: Instant::now(),
+            cursor: (0.0, 0.0),
+            menu_open: false,
+            list_scroll: 0,
         }
     }
 
@@ -750,6 +875,9 @@ impl App {
         let Some(play) = self.play.as_ref() else {
             return;
         };
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f32();
+        self.last_frame = now;
         let characters = play.characters();
         let needed = characters.len() * CLASSIC_PARTS;
         while self.avatar.len() < needed {
@@ -771,14 +899,31 @@ impl App {
         }
         self.avatar.truncate(needed);
 
+        let live: HashSet<u64> = characters
+            .iter()
+            .map(|character| character.player_id)
+            .collect();
+        self.body_anims
+            .retain(|player_id, _| live.contains(player_id));
+
         for (index, character) in characters.iter().enumerate() {
             let feet = feet_from_physics(character.position);
+            let anim = self
+                .body_anims
+                .entry(character.player_id)
+                .or_insert(BodyAnim {
+                    last: feet,
+                    yaw: 0.0,
+                    phase: 0.0,
+                    speed: 0.0,
+                });
+            let pose = step_body_anim(anim, feet, dt);
             let (shirt, pants) = if character.is_local {
                 ([0.16, 0.45, 0.86, 1.0], [0.18, 0.42, 0.28, 1.0])
             } else {
                 ([0.22, 0.68, 0.38, 1.0], [0.28, 0.32, 0.55, 1.0])
             };
-            let models = classic_models(feet);
+            let models = classic_models(feet, pose);
             let colors = classic_colors(shirt, pants);
             for part in 0..CLASSIC_PARTS {
                 if let Some(mesh) = self.avatar.get_mut(index * CLASSIC_PARTS + part) {
@@ -922,11 +1067,28 @@ impl App {
                 pass.draw_indexed(0..part.count, 0, 0..1);
             }
 
+            let roster = self
+                .play
+                .as_ref()
+                .map(|play| {
+                    play.roster()
+                        .into_iter()
+                        .map(|entry| HudRosterRow {
+                            username: entry.username,
+                            show_windows_badge: entry.show_windows_badge,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             self.hud.draw(
                 &self.queue,
                 &mut pass,
                 self.config.width as f32,
                 self.config.height as f32,
+                self.play.is_some(),
+                self.menu_open,
+                &roster,
+                self.list_scroll,
             );
         }
 
@@ -952,6 +1114,32 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => elwt.exit(),
                 WindowEvent::Resized(size) => app.resize(size),
+                WindowEvent::CursorMoved { position, .. } => {
+                    app.cursor = (position.x as f32, position.y as f32);
+                }
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if play.is_some() && menu_button_contains(app.cursor.0, app.cursor.1) {
+                        app.menu_open = !app.menu_open;
+                        app.list_scroll = 0;
+                    }
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    if app.menu_open {
+                        let step = match delta {
+                            MouseScrollDelta::LineDelta(_, y) => y,
+                            MouseScrollDelta::PixelDelta(pos) => pos.y as f32 / 40.0,
+                        };
+                        if step < 0.0 {
+                            app.list_scroll = app.list_scroll.saturating_add(1);
+                        } else if step > 0.0 {
+                            app.list_scroll = app.list_scroll.saturating_sub(1);
+                        }
+                    }
+                }
                 WindowEvent::KeyboardInput {
                     event:
                         KeyEvent {
@@ -1010,7 +1198,7 @@ pub fn run_windowed_play(play: Arc<PlayBridge>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{classic_models, feet_from_physics, movement_from_keys};
+    use super::{classic_models, feet_from_physics, movement_from_keys, BodyPose};
 
     #[test]
     fn wasd_maps_to_clamped_axes() {
@@ -1024,11 +1212,38 @@ mod tests {
     fn classic_body_stands_on_the_feet() {
         let feet = feet_from_physics([0.0, 0.85, 0.0]);
         assert!((feet.y - 0.0).abs() < 1e-5);
-        let models = classic_models(feet);
+        let models = classic_models(feet, BodyPose::idle());
         let head = models[0].to_scale_rotation_translation().2;
         let left_leg = models[4].to_scale_rotation_translation().2;
         assert!((head.y - 4.6).abs() < 1e-4);
         assert!((left_leg.y - 1.0).abs() < 1e-4);
         assert!(head.y > left_leg.y);
+    }
+
+    #[test]
+    fn walk_and_jump_poses_move_the_limbs() {
+        let feet = feet_from_physics([0.0, 0.85, 0.0]);
+        let idle = classic_models(feet, BodyPose::idle());
+        let walk = classic_models(
+            feet,
+            BodyPose {
+                yaw: 0.0,
+                swing: 0.7,
+                jump: 0.0,
+            },
+        );
+        let jump = classic_models(
+            feet,
+            BodyPose {
+                yaw: 0.0,
+                swing: 0.0,
+                jump: 1.0,
+            },
+        );
+        let idle_arm = idle[2].to_scale_rotation_translation().2;
+        let walk_arm = walk[2].to_scale_rotation_translation().2;
+        let jump_arm = jump[2].to_scale_rotation_translation().2;
+        assert!((walk_arm - idle_arm).length() > 0.15);
+        assert!((jump_arm - idle_arm).length() > 0.15);
     }
 }

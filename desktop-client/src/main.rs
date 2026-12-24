@@ -26,6 +26,7 @@ fn run_headless() {
         ClientMessage::Join {
             username: "Local".into(),
             join_token: "local-test-token".into(),
+            platform: studworks_net_proto::ClientPlatform::current(),
         },
     );
     session.handle(local, ClientMessage::RequestCharacter);

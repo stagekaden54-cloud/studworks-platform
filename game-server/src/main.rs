@@ -88,7 +88,9 @@ async fn fanout(shared: &Shared, outbound: Vec<(Option<PlayerId>, ServerMessage)
         match target {
             None => {
                 for peer in peers.values() {
-                    let _ = peer.tx.send(msg.clone());
+                    if peer.player.is_some() {
+                        let _ = peer.tx.send(msg.clone());
+                    }
                 }
             }
             Some(pid) => {
@@ -181,9 +183,14 @@ async fn handle_connection(shared: Shared, connection: Connection) -> Result<(),
                                 peer.player = Some(player);
                             }
                         } else {
-                            let _ = tx.send(ServerMessage::JoinRejected {
-                                reason: JoinRejectReason::InvalidUsername,
-                            });
+                            let reason = outbound
+                                .iter()
+                                .find_map(|(_, message)| match message {
+                                    ServerMessage::JoinRejected { reason } => Some(*reason),
+                                    _ => None,
+                                })
+                                .unwrap_or(JoinRejectReason::InvalidUsername);
+                            let _ = tx.send(ServerMessage::JoinRejected { reason });
                         }
                     }
 
