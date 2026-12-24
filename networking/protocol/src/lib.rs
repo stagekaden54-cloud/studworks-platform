@@ -373,6 +373,37 @@ impl Session {
     }
 
     fn handle_request_character(&mut self, from: PlayerId) {
+        let needs_spawn = self
+            .players
+            .get(from)
+            .is_some_and(|player| player.respawn_transform().is_none());
+        if needs_spawn {
+            let occupied: Vec<f32> = self
+                .players
+                .iter()
+                .filter(|player| player.id() != from)
+                .filter_map(|player| {
+                    player
+                        .respawn_transform()
+                        .map(|transform| transform.position[0])
+                })
+                .collect();
+            let mut slot = 0u32;
+            let spawn_x = loop {
+                let x = slot as f32 * 6.0;
+                if occupied.iter().all(|taken| (taken - x).abs() >= 1.0) {
+                    break x;
+                }
+                slot = slot.saturating_add(1);
+            };
+            if let Some(player) = self.players.get_mut(from) {
+                player.set_respawn_transform(Some(Transform::new(
+                    [spawn_x, 2.0, 0.0],
+                    [0.0; 3],
+                    [1.0; 3],
+                )));
+            }
+        }
         if let Ok(entity) = self.players.spawn_character(&mut self.world, from) {
             let transform = self.world.transform(entity).copied().unwrap_or_default();
             self.physics.spawn_character(from, &transform);
@@ -611,6 +642,40 @@ mod tests {
             .into_iter()
             .any(|(_, msg)| matches!(msg, ServerMessage::WorldSnapshot { .. }));
         assert!(!has_snapshot);
+    }
+
+    #[test]
+    fn later_join_does_not_reuse_an_occupied_spawn() {
+        let mut session = Session::new();
+        let first = id(1);
+        let ninth = id(9);
+        session.handle(first, join("First", ClientPlatform::Windows));
+        session.handle(first, ClientMessage::RequestCharacter);
+        session.handle(ninth, join("Ninth", ClientPlatform::Windows));
+        session.handle(ninth, ClientMessage::RequestCharacter);
+
+        let mut spawns = Vec::new();
+        for (_, message) in session.drain_outbound() {
+            if let ServerMessage::CharacterSpawned {
+                player_id,
+                transform,
+                ..
+            } = message
+            {
+                spawns.push((player_id, transform.position[0]));
+            }
+        }
+        let first_x = spawns
+            .iter()
+            .find(|(player_id, _)| *player_id == first)
+            .map(|(_, x)| *x)
+            .expect("first spawn");
+        let ninth_x = spawns
+            .iter()
+            .find(|(player_id, _)| *player_id == ninth)
+            .map(|(_, x)| *x)
+            .expect("ninth spawn");
+        assert!((first_x - ninth_x).abs() >= 5.0);
     }
 
     #[test]
