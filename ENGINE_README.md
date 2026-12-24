@@ -2,7 +2,7 @@
 
 Copyrighted proprietary C++ engine for Studworks.
 
-The primary build is CMake. Legacy Rust crates remain in the repository for reference and are not required to build `Studworks.exe`.
+The primary build is CMake. Remaining Rust crates support only the legacy iOS client and are not required to build `Studworks.exe`.
 
 ## Build
 

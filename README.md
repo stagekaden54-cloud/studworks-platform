@@ -6,7 +6,7 @@ The Studworks Engine is a copyrighted proprietary C++ engine. All rights reserve
 
 ## C++ engine
 
-Studworks is now developed as a native C++ application. Rust is no longer the primary language. The previous Rust workspace remains in the repository as legacy source until every remaining client path has been retired.
+Studworks is now developed as a native C++ application. Rust is no longer the primary language. The unused Rust desktop, server, studio, scripting, and asset-pipeline crates have been removed. The remaining Rust crates exist only for the legacy iOS client until that client is ported to C++.
 
 ### Architecture
 

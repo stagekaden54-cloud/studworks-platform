@@ -2,7 +2,7 @@
 
 The C++ game server currently authenticates joins with `STUDWORKS_JOIN_TOKEN` over TCP. TLS from the previous Rust QUIC transport is not yet part of the C++ build. Do not treat the current C++ socket path as a production security boundary.
 
-The legacy Rust notes below still describe the retired QUIC transport.
+The remaining Rust iOS client still uses the previous QUIC transport. The notes below describe that transport.
 
 The QUIC transport does not generate ephemeral self-signed certificates and does not skip certificate verification. Both server and client must be configured explicitly.
 
@@ -29,7 +29,7 @@ For a remote server, issue a certificate whose Subject Alternative Name contains
 
 ## Server environment
 
-Set these variables in the game-server process environment:
+The Rust QUIC game server has been removed. These variables applied to that retired server:
 
 - `STUDWORKS_TLS_CERT_DER`: path to the server certificate in DER format.
 - `STUDWORKS_TLS_KEY_DER`: path to the matching private key in unencrypted PKCS#8 DER format.
@@ -37,7 +37,7 @@ Set these variables in the game-server process environment:
 
 ## Client environment
 
-Set these variables in the desktop-client process environment:
+Set these variables in the remaining Rust iOS client process environment:
 
 - `STUDWORKS_TLS_SERVER_CERT_DER`: path to the trusted server certificate in DER format.
 - `STUDWORKS_TLS_SERVER_NAME`: certificate DNS name; use `localhost` for the local example.
