@@ -373,6 +373,16 @@ impl Session {
     }
 
     fn handle_request_character(&mut self, from: PlayerId) {
+        if let Some(player) = self.players.get_mut(from) {
+            if player.respawn_transform().is_none() {
+                let slot = (from.get().saturating_sub(1) % 8) as f32;
+                player.set_respawn_transform(Some(Transform::new(
+                    [slot * 6.0, 2.0, 0.0],
+                    [0.0; 3],
+                    [1.0; 3],
+                )));
+            }
+        }
         if let Ok(entity) = self.players.spawn_character(&mut self.world, from) {
             let transform = self.world.transform(entity).copied().unwrap_or_default();
             self.physics.spawn_character(from, &transform);
