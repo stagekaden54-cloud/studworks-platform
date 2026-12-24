@@ -136,6 +136,147 @@ impl Default for PlayBridge {
     }
 }
 
+/// One axis-aligned scenery box, stored as a center and half-extents.
+#[derive(Clone, Copy, Debug)]
+pub struct SceneBox {
+    pub center: Vec3,
+    pub half: Vec3,
+}
+
+/// Buildings and block trees placed around the spawn area.
+pub fn play_scenery() -> Vec<(SceneBox, [f32; 4])> {
+    let mut scenery = vec![
+        (
+            SceneBox {
+                center: Vec3::new(14.0, 2.0, -16.0),
+                half: Vec3::new(3.2, 2.0, 2.4),
+            },
+            [0.78, 0.80, 0.84, 1.0],
+        ),
+        (
+            SceneBox {
+                center: Vec3::new(14.0, 4.3, -16.0),
+                half: Vec3::new(3.4, 0.3, 2.6),
+            },
+            [0.55, 0.28, 0.22, 1.0],
+        ),
+        (
+            SceneBox {
+                center: Vec3::new(-18.0, 3.0, -12.0),
+                half: Vec3::new(2.2, 3.0, 2.2),
+            },
+            [0.62, 0.66, 0.72, 1.0],
+        ),
+        (
+            SceneBox {
+                center: Vec3::new(8.0, 0.7, -10.0),
+                half: Vec3::new(2.4, 0.7, 1.2),
+            },
+            [0.86, 0.55, 0.22, 1.0],
+        ),
+    ];
+    let tree_spots = [
+        Vec3::new(-16.0, 0.0, -10.0),
+        Vec3::new(10.0, 0.0, -16.0),
+        Vec3::new(-18.0, 0.0, 12.0),
+        Vec3::new(28.0, 0.0, 16.0),
+        Vec3::new(34.0, 0.0, -14.0),
+        Vec3::new(48.0, 0.0, 10.0),
+    ];
+    for spot in tree_spots {
+        scenery.push((
+            SceneBox {
+                center: spot + Vec3::new(0.0, 1.6, 0.0),
+                half: Vec3::new(0.35, 1.6, 0.35),
+            },
+            [0.42, 0.26, 0.14, 1.0],
+        ));
+        scenery.push((
+            SceneBox {
+                center: spot + Vec3::new(0.0, 3.6, 0.0),
+                half: Vec3::new(1.7, 1.3, 1.7),
+            },
+            [0.18, 0.55, 0.22, 1.0],
+        ));
+        scenery.push((
+            SceneBox {
+                center: spot + Vec3::new(0.0, 4.8, 0.0),
+                half: Vec3::new(1.15, 0.8, 1.15),
+            },
+            [0.24, 0.64, 0.26, 1.0],
+        ));
+    }
+    scenery
+}
+
+fn point_in_box(point: Vec3, scene_box: SceneBox, pad: f32) -> bool {
+    let half = scene_box.half + Vec3::splat(pad);
+    (point.x - scene_box.center.x).abs() <= half.x
+        && (point.y - scene_box.center.y).abs() <= half.y
+        && (point.z - scene_box.center.z).abs() <= half.z
+}
+
+fn segment_box_entry(origin: Vec3, delta: Vec3, scene_box: SceneBox, pad: f32) -> Option<f32> {
+    let half = scene_box.half + Vec3::splat(pad);
+    let mut t_min = 0.0f32;
+    let mut t_max = 1.0f32;
+    for axis in 0..3 {
+        let start = origin[axis];
+        let step = delta[axis];
+        let min = scene_box.center[axis] - half[axis];
+        let max = scene_box.center[axis] + half[axis];
+        if step.abs() < 1e-6 {
+            if start < min || start > max {
+                return None;
+            }
+            continue;
+        }
+        let mut enter = (min - start) / step;
+        let mut leave = (max - start) / step;
+        if enter > leave {
+            std::mem::swap(&mut enter, &mut leave);
+        }
+        t_min = t_min.max(enter);
+        t_max = t_max.min(leave);
+        if t_min > t_max {
+            return None;
+        }
+    }
+    if t_max < 0.0 || t_min > 1.0 {
+        None
+    } else {
+        Some(t_min.max(0.0))
+    }
+}
+
+/// Place the third-person camera, pulling it in when scenery sits between it and the player.
+pub fn camera_eye(focus: Vec3, yaw: f32, pitch: f32, distance: f32, scenery: &[SceneBox]) -> Vec3 {
+    let desired = Vec3::new(
+        focus.x + yaw.sin() * distance,
+        focus.y + 1.8 + pitch * distance * 0.28,
+        focus.z + yaw.cos() * distance,
+    );
+    let delta = desired - focus;
+    let length = delta.length().max(1e-4);
+    let mut hit = 1.0f32;
+    for scene_box in scenery {
+        if point_in_box(focus, *scene_box, 0.2) {
+            continue;
+        }
+        if let Some(entry) = segment_box_entry(focus, delta, *scene_box, 0.7) {
+            hit = hit.min(entry);
+        }
+    }
+    let mut eye = if hit >= 1.0 {
+        desired
+    } else {
+        let backed = (hit - 0.8 / length).max(0.0).min(hit);
+        focus + delta * backed.clamp(0.0, 1.0)
+    };
+    eye.y = eye.y.max(0.8);
+    eye
+}
+
 /// Turn camera-relative WASD axes into world movement for the current camera yaw.
 pub fn camera_relative_move(move_x: f32, move_z: f32, yaw: f32) -> (f32, f32) {
     let sin = yaw.sin();
@@ -231,7 +372,8 @@ fn classic_models(feet: Vec3, pose: BodyPose) -> [Mat4; CLASSIC_PARTS] {
     let face =
         |offset: Vec3, scale: Vec3| root * Mat4::from_translation(offset) * Mat4::from_scale(scale);
     [
-        root * Mat4::from_translation(Vec3::new(0.0, 4.6, 0.0)),
+        root * Mat4::from_translation(Vec3::new(0.0, 4.6, 0.0))
+            * Mat4::from_scale(Vec3::splat(0.6)),
         root * Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0)),
         swung_part(
             root,
@@ -551,6 +693,7 @@ struct App {
     limb_mesh: LoadedMesh,
     avatar: Vec<MeshGpu>,
     scenery: Vec<MeshGpu>,
+    scenery_boxes: Vec<SceneBox>,
     hud: Hud,
     yaw: f32,
     pitch: f32,
@@ -806,7 +949,7 @@ impl App {
                 })
                 .unwrap_or_else(unit_cube)
         };
-        let head_mesh = load_avatar_mesh("head");
+        let head_mesh = unit_cube();
         let torso_mesh = load_avatar_mesh("torso");
         let limb_mesh = unit_cube();
         let mut avatar = Vec::new();
@@ -831,62 +974,20 @@ impl App {
             }
         }
 
-        let mut scenery_specs = vec![
-            (
-                Vec3::new(14.0, 2.0, -16.0),
-                Vec3::new(3.2, 2.0, 2.4),
-                [0.78, 0.80, 0.84, 1.0],
-            ),
-            (
-                Vec3::new(14.0, 4.3, -16.0),
-                Vec3::new(3.4, 0.3, 2.6),
-                [0.55, 0.28, 0.22, 1.0],
-            ),
-            (
-                Vec3::new(-18.0, 3.0, -12.0),
-                Vec3::new(2.2, 3.0, 2.2),
-                [0.62, 0.66, 0.72, 1.0],
-            ),
-            (
-                Vec3::new(8.0, 0.7, 12.0),
-                Vec3::new(2.4, 0.7, 1.2),
-                [0.86, 0.55, 0.22, 1.0],
-            ),
-        ];
-        let tree_spots = [
-            Vec3::new(-10.0, 0.0, -8.0),
-            Vec3::new(11.0, 0.0, -6.0),
-            Vec3::new(-14.0, 0.0, 7.0),
-            Vec3::new(16.0, 0.0, 9.0),
-            Vec3::new(-6.0, 0.0, 16.0),
-            Vec3::new(4.0, 0.0, -18.0),
-        ];
-        for spot in tree_spots {
-            scenery_specs.push((
-                spot + Vec3::new(0.0, 1.6, 0.0),
-                Vec3::new(0.35, 1.6, 0.35),
-                [0.42, 0.26, 0.14, 1.0],
-            ));
-            scenery_specs.push((
-                spot + Vec3::new(0.0, 3.6, 0.0),
-                Vec3::new(1.7, 1.3, 1.7),
-                [0.18, 0.55, 0.22, 1.0],
-            ));
-            scenery_specs.push((
-                spot + Vec3::new(0.0, 4.8, 0.0),
-                Vec3::new(1.15, 0.8, 1.15),
-                [0.24, 0.64, 0.26, 1.0],
-            ));
-        }
+        let scenery_specs = play_scenery();
+        let scenery_boxes = scenery_specs
+            .iter()
+            .map(|(scene_box, _)| *scene_box)
+            .collect();
         let mut scenery = Vec::new();
-        for (center, half, color) in scenery_specs {
+        for (scene_box, color) in scenery_specs {
             scenery.push(upload_mesh(
                 &device,
                 &queue,
                 &ub_layout,
                 &limb_mesh,
                 color,
-                Mat4::from_translation(center) * Mat4::from_scale(half),
+                Mat4::from_translation(scene_box.center) * Mat4::from_scale(scene_box.half),
                 "scenery",
             ));
         }
@@ -918,6 +1019,7 @@ impl App {
             limb_mesh,
             avatar,
             scenery,
+            scenery_boxes,
             hud,
             yaw: 0.0,
             pitch: -0.18,
@@ -1041,10 +1143,12 @@ impl App {
 
         self.sync_play_avatars();
         let focus = self.camera_focus();
-        let eye = Vec3::new(
-            focus.x + self.yaw.sin() * self.camera_distance,
-            focus.y + 1.8 + self.pitch * self.camera_distance * 0.28,
-            focus.z + self.yaw.cos() * self.camera_distance,
+        let eye = camera_eye(
+            focus,
+            self.yaw,
+            self.pitch,
+            self.camera_distance,
+            &self.scenery_boxes,
         );
         let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
         let proj = Mat4::perspective_rh(
@@ -1274,8 +1378,10 @@ pub fn run_windowed_play(play: Arc<PlayBridge>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        camera_relative_move, classic_models, feet_from_physics, movement_from_keys, BodyPose,
+        camera_eye, camera_relative_move, classic_models, feet_from_physics, movement_from_keys,
+        play_scenery, BodyPose, SceneBox,
     };
+    use glam::Vec3;
 
     #[test]
     fn wasd_maps_to_clamped_axes() {
@@ -1293,6 +1399,55 @@ mod tests {
         let (turned_x, turned_z) = camera_relative_move(0.0, -1.0, std::f32::consts::FRAC_PI_2);
         assert!((turned_x + 1.0).abs() < 1e-4);
         assert!(turned_z.abs() < 1e-4);
+    }
+
+    #[test]
+    fn camera_pulls_in_before_a_blocking_box() {
+        let focus = Vec3::new(0.0, 3.15, 0.0);
+        let blocker = SceneBox {
+            center: Vec3::new(0.0, 4.0, 8.0),
+            half: Vec3::new(2.0, 3.0, 1.0),
+        };
+        let clear = camera_eye(focus, 0.0, -0.18, 12.0, &[]);
+        let pulled = camera_eye(focus, 0.0, -0.18, 12.0, &[blocker]);
+        assert!((clear - focus).length() > 10.0);
+        assert!((pulled - focus).length() < (clear - focus).length() - 1.0);
+        assert!(pulled.z < blocker.center.z - blocker.half.z);
+    }
+
+    #[test]
+    fn open_spawn_keeps_the_full_camera_distance() {
+        let boxes: Vec<SceneBox> = play_scenery()
+            .into_iter()
+            .map(|(scene_box, _)| scene_box)
+            .collect();
+        for slot in 0..8 {
+            let focus = Vec3::new(slot as f32 * 6.0, 3.15, 0.0);
+            let eye = camera_eye(focus, 0.0, -0.18, 12.0, &boxes);
+            let open = camera_eye(focus, 0.0, -0.18, 12.0, &[]);
+            let kept = (eye - focus).length();
+            let full = (open - focus).length();
+            assert!(kept > full - 0.5, "slot {slot} kept {kept} of {full}");
+        }
+    }
+
+    #[test]
+    fn camera_stays_out_when_the_player_is_inside_a_canopy() {
+        let canopy = SceneBox {
+            center: Vec3::new(0.0, 3.6, 0.0),
+            half: Vec3::new(1.7, 1.3, 1.7),
+        };
+        let focus = Vec3::new(0.0, 3.15, 0.0);
+        let eye = camera_eye(focus, 0.0, -0.18, 12.0, &[canopy]);
+        let open = camera_eye(focus, 0.0, -0.18, 12.0, &[]);
+        assert!((eye - open).length() < 1e-3);
+    }
+
+    #[test]
+    fn zoomed_out_camera_stays_above_the_ground() {
+        let focus = Vec3::new(0.0, 3.15, 0.0);
+        let eye = camera_eye(focus, 0.0, -1.15, 32.0, &[]);
+        assert!(eye.y >= 0.8);
     }
 
     #[test]
