@@ -63,10 +63,9 @@ struct UiSprite {
     ub: wgpu::Buffer,
 }
 
-struct GlyphSlot {
-    bg: wgpu::BindGroup,
-    ub: wgpu::Buffer,
-}
+const UNIFORM_STRIDE: u64 = 256;
+const GLYPH_CAPACITY: usize = 2048;
+const BADGE_CAPACITY: usize = 128;
 
 /// One name in the player list. The Windows badge is shown only when the server accepted Windows.
 #[derive(Clone, Debug)]
@@ -98,10 +97,12 @@ pub struct Hud {
     circle: UiSprite,
     panel: UiSprite,
     _font_tex: wgpu::Texture,
-    glyph_slots: Vec<GlyphSlot>,
+    glyph_ub: wgpu::Buffer,
+    glyph_bg: wgpu::BindGroup,
     glyph_cursor: std::cell::Cell<usize>,
     _badge_tex: wgpu::Texture,
-    badge_slots: Vec<GlyphSlot>,
+    badge_ub: wgpu::Buffer,
+    badge_bg: wgpu::BindGroup,
     badge_cursor: std::cell::Cell<usize>,
     /// 0.0 ..= 1.0
     pub health: f32,
@@ -211,7 +212,7 @@ impl Hud {
                     visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: None,
                     },
                     count: None,
@@ -368,35 +369,34 @@ impl Hud {
         let font_view = font
             ._tex
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut glyph_slots = Vec::with_capacity(2048);
-        for index in 0..2048 {
-            let ub = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("glyph-u"),
-                size: std::mem::size_of::<UiUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("glyph-bg"),
-                layout: &bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: ub.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&font_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            let _ = index;
-            glyph_slots.push(GlyphSlot { bg, ub });
-        }
+        let glyph_ub = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("glyph-u"),
+            size: UNIFORM_STRIDE * GLYPH_CAPACITY as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let glyph_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("glyph-bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &glyph_ub,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(std::mem::size_of::<UiUniform>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&font_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
         let windows_badge = upload_sprite(
             device,
             queue,
@@ -408,34 +408,34 @@ impl Hud {
         let badge_view = windows_badge
             ._tex
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut badge_slots = Vec::with_capacity(128);
-        for _ in 0..128 {
-            let ub = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("badge-u"),
-                size: std::mem::size_of::<UiUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("badge-bg"),
-                layout: &bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: ub.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&badge_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            badge_slots.push(GlyphSlot { bg, ub });
-        }
+        let badge_ub = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("badge-u"),
+            size: UNIFORM_STRIDE * BADGE_CAPACITY as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let badge_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("badge-bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &badge_ub,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(std::mem::size_of::<UiUniform>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&badge_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
 
         log::info!("HUD loaded (health bar, backpack, player menu)");
 
@@ -450,10 +450,12 @@ impl Hud {
             circle,
             panel,
             _font_tex: font._tex,
-            glyph_slots,
+            glyph_ub,
+            glyph_bg,
             glyph_cursor: std::cell::Cell::new(0),
             _badge_tex: windows_badge._tex,
-            badge_slots,
+            badge_ub,
+            badge_bg,
             badge_cursor: std::cell::Cell::new(0),
             health: 1.0,
         }
@@ -483,7 +485,7 @@ impl Hud {
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         };
         queue.write_buffer(&sprite.ub, 0, bytemuck::bytes_of(&u));
-        pass.set_bind_group(0, &sprite.bg, &[]);
+        pass.set_bind_group(0, &sprite.bg, &[0]);
         pass.set_vertex_buffer(0, self.vb.slice(..));
         pass.draw(0..6, 0..1);
     }
@@ -501,10 +503,11 @@ impl Hud {
         screen_h: f32,
     ) {
         let index = self.badge_cursor.get();
-        let Some(slot) = self.badge_slots.get(index) else {
+        if index >= BADGE_CAPACITY {
             return;
-        };
+        }
         self.badge_cursor.set(index + 1);
+        let offset = index as u64 * UNIFORM_STRIDE;
         let proj = Mat4::orthographic_rh(0.0, screen_w, screen_h, 0.0, -1.0, 1.0);
         let model = Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
             * Mat4::from_scale(glam::Vec3::new(w, h, 1.0));
@@ -513,8 +516,8 @@ impl Hud {
             tint: [1.0, 1.0, 1.0, 1.0],
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         };
-        queue.write_buffer(&slot.ub, 0, bytemuck::bytes_of(&u));
-        pass.set_bind_group(0, &slot.bg, &[]);
+        queue.write_buffer(&self.badge_ub, offset, bytemuck::bytes_of(&u));
+        pass.set_bind_group(0, &self.badge_bg, &[offset as u32]);
         pass.set_vertex_buffer(0, self.vb.slice(..));
         pass.draw(0..6, 0..1);
     }
@@ -543,12 +546,13 @@ impl Hud {
             uv_rect: [u0, v0, u1, v1],
         };
         let index = self.glyph_cursor.get();
-        let Some(slot) = self.glyph_slots.get(index) else {
+        if index >= GLYPH_CAPACITY {
             return;
-        };
+        }
         self.glyph_cursor.set(index + 1);
-        queue.write_buffer(&slot.ub, 0, bytemuck::bytes_of(&u));
-        pass.set_bind_group(0, &slot.bg, &[]);
+        let offset = index as u64 * UNIFORM_STRIDE;
+        queue.write_buffer(&self.glyph_ub, offset, bytemuck::bytes_of(&u));
+        pass.set_bind_group(0, &self.glyph_bg, &[offset as u32]);
         pass.set_vertex_buffer(0, self.vb.slice(..));
         pass.draw(0..6, 0..1);
     }
