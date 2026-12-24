@@ -135,7 +135,7 @@ impl AudioEngine {
         if self.muted {
             0.0
         } else {
-            self.volumes.master * self.volumes.sfx
+            self.volumes.sfx
         }
     }
 

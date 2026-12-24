@@ -1,8 +1,8 @@
 //! Windowed client: sky, studded baseplate, six-part Classic body, HUD, and look.
 
 use crate::hud::{
-    chat_button_contains, menu_button_contains_inset, menu_tab_at, Hud, HudFrame, HudPlatformBadge,
-    HudRosterRow, MenuTab,
+    chat_button_contains, menu_button_contains_inset, menu_tab_at, settings_fps_contains,
+    settings_quality_contains, Hud, HudFrame, HudPlatformBadge, HudRosterRow, MenuTab,
 };
 use crate::mesh::{load_mesh_file, unit_cube, LitVertex, LoadedMesh};
 use bytemuck::{Pod, Zeroable};
@@ -10,13 +10,13 @@ use glam::{Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use studworks_audio::{AudioEngine, SoundId};
 use studworks_engine_core::{next_fps_cap, QualityPreset};
 use winit::{
     dpi::LogicalSize,
     event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::EventLoop,
+    event_loop::{ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::WindowBuilder,
 };
@@ -735,9 +735,15 @@ struct App {
     quality: QualityPreset,
     fps_cap: u32,
     audio: AudioEngine,
+    audio_init_attempted: bool,
     touch_move: Option<(f32, f32)>,
+    move_touch: Option<u64>,
+    jump_touch: Option<u64>,
+    camera_touch: Option<u64>,
     show_touch: bool,
     safe_inset: f32,
+    last_footstep: Instant,
+    last_present: Instant,
 }
 
 impl App {
@@ -1070,9 +1076,15 @@ impl App {
             quality: QualityPreset::High,
             fps_cap: 60,
             audio: AudioEngine::silent(),
+            audio_init_attempted: false,
             touch_move: None,
+            move_touch: None,
+            jump_touch: None,
+            camera_touch: None,
             show_touch: cfg!(target_os = "ios"),
             safe_inset: if cfg!(target_os = "ios") { 24.0 } else { 0.0 },
+            last_footstep: Instant::now(),
+            last_present: Instant::now(),
         }
     }
 
@@ -1123,6 +1135,14 @@ impl App {
                     speed: 0.0,
                 });
             let pose = step_body_anim(anim, feet, dt);
+            if character.is_local
+                && pose.jump < 0.5
+                && anim.speed > 1.0
+                && self.last_footstep.elapsed().as_secs_f32() > 0.32
+            {
+                self.audio.play(SoundId::Footstep);
+                self.last_footstep = Instant::now();
+            }
             let (shirt, pants) = if character.is_local {
                 ([0.16, 0.45, 0.86, 1.0], [0.18, 0.42, 0.28, 1.0])
             } else {
@@ -1153,7 +1173,8 @@ impl App {
     }
 
     fn ensure_audio_device(&mut self) {
-        if !self.audio.has_device() && cfg!(target_os = "windows") {
+        if !self.audio_init_attempted && cfg!(target_os = "windows") {
+            self.audio_init_attempted = true;
             self.audio = AudioEngine::with_device();
         }
     }
@@ -1271,7 +1292,27 @@ impl App {
             pass.draw(0..self.ground_vc, 0..1);
 
             pass.set_pipeline(&self.lit_pipe);
-            for part in self.scenery.iter().chain(self.avatar.iter()) {
+            let view_distance = self.quality.view_distance();
+            let focus = self.camera_focus();
+            for (index, part) in self.scenery.iter().enumerate() {
+                if let Some(scene_box) = self.scenery_boxes.get(index) {
+                    if (scene_box.center - focus).length() > view_distance {
+                        continue;
+                    }
+                }
+                let u = LitU {
+                    view_proj: vp.to_cols_array_2d(),
+                    model: part.model.to_cols_array_2d(),
+                    color: part.color,
+                    light_dir: [light.x, light.y, light.z, 0.0],
+                };
+                self.queue.write_buffer(&part.ub, 0, bytemuck::bytes_of(&u));
+                pass.set_bind_group(0, &part.bg, &[]);
+                pass.set_vertex_buffer(0, part.vb.slice(..));
+                pass.set_index_buffer(part.ib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.count, 0, 0..1);
+            }
+            for part in self.avatar.iter() {
                 let u = LitU {
                     view_proj: vp.to_cols_array_2d(),
                     model: part.model.to_cols_array_2d(),
@@ -1365,8 +1406,27 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                     let height = app.size.height as f32;
                     let width = app.size.width as f32;
                     match touch.phase {
-                        winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved => {
-                            if y > height - 160.0 && x < 140.0 {
+                        winit::event::TouchPhase::Started => {
+                            if play.is_some() && menu_button_contains_inset(x, y, app.safe_inset) {
+                                app.menu_open = !app.menu_open;
+                                app.list_scroll = 0;
+                                app.audio.play(SoundId::UiClick);
+                            } else if play.is_some() && chat_button_contains(x, y, app.safe_inset) {
+                                app.chat_open = !app.chat_open;
+                            } else if app.menu_open {
+                                if let Some(tab) = menu_tab_at(x, y, app.safe_inset) {
+                                    app.menu_tab = tab;
+                                } else if app.menu_tab == MenuTab::Settings
+                                    && settings_quality_contains(x, y, app.safe_inset)
+                                {
+                                    app.quality = app.quality.next();
+                                } else if app.menu_tab == MenuTab::Settings
+                                    && settings_fps_contains(x, y, app.safe_inset)
+                                {
+                                    app.fps_cap = next_fps_cap(app.fps_cap);
+                                }
+                            } else if y > height - 160.0 && x < 140.0 {
+                                app.move_touch = Some(touch.id);
                                 let cx = 76.0;
                                 let cy = height - 100.0;
                                 app.touch_move = Some((
@@ -1375,27 +1435,47 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                                 ));
                                 app.apply_held_movement();
                             } else if y > height - 160.0 && x > width - 140.0 {
+                                app.jump_touch = Some(touch.id);
                                 if let Some(play) = play.as_ref() {
                                     play.set_jump_held(true);
                                 }
-                            } else if app.right_drag
-                                || touch.phase == winit::event::TouchPhase::Moved
-                            {
+                            } else {
+                                app.camera_touch = Some(touch.id);
+                                app.cursor = (x, y);
+                            }
+                        }
+                        winit::event::TouchPhase::Moved => {
+                            if app.move_touch == Some(touch.id) {
+                                let cx = 76.0;
+                                let cy = height - 100.0;
+                                app.touch_move = Some((
+                                    ((x - cx) / 48.0).clamp(-1.0, 1.0),
+                                    ((y - cy) / 48.0).clamp(-1.0, 1.0),
+                                ));
+                                app.apply_held_movement();
+                            } else if app.camera_touch == Some(touch.id) {
                                 let dx = x - app.cursor.0;
                                 let dy = y - app.cursor.1;
                                 app.yaw -= dx * 0.005;
                                 app.pitch = (app.pitch - dy * 0.004).clamp(-1.15, 0.45);
+                                app.cursor = (x, y);
                             }
-                            app.cursor = (x, y);
-                            app.right_drag = true;
                         }
                         winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
-                            app.touch_move = None;
-                            app.right_drag = false;
-                            if let Some(play) = play.as_ref() {
-                                play.set_jump_held(false);
+                            if app.move_touch == Some(touch.id) {
+                                app.move_touch = None;
+                                app.touch_move = None;
+                                app.apply_held_movement();
                             }
-                            app.apply_held_movement();
+                            if app.jump_touch == Some(touch.id) {
+                                app.jump_touch = None;
+                                if let Some(play) = play.as_ref() {
+                                    play.set_jump_held(false);
+                                }
+                            }
+                            if app.camera_touch == Some(touch.id) {
+                                app.camera_touch = None;
+                            }
                         }
                     }
                 }
@@ -1420,8 +1500,17 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                                 menu_tab_at(app.cursor.0, app.cursor.1, app.safe_inset)
                             {
                                 app.menu_tab = tab;
-                            } else if app.menu_tab == MenuTab::Settings {
+                            } else if app.menu_tab == MenuTab::Settings
+                                && settings_quality_contains(
+                                    app.cursor.0,
+                                    app.cursor.1,
+                                    app.safe_inset,
+                                )
+                            {
                                 app.quality = app.quality.next();
+                            } else if app.menu_tab == MenuTab::Settings
+                                && settings_fps_contains(app.cursor.0, app.cursor.1, app.safe_inset)
+                            {
                                 app.fps_cap = next_fps_cap(app.fps_cap);
                             }
                         }
@@ -1548,7 +1637,17 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                 if play.as_ref().is_some_and(|bridge| bridge.leave_requested()) {
                     elwt.exit();
                 }
-                window.request_redraw();
+                let frame_budget = Duration::from_secs_f32(1.0 / app.fps_cap.max(1) as f32);
+                let elapsed = app.last_present.elapsed();
+                if elapsed >= frame_budget {
+                    app.last_present = Instant::now();
+                    window.request_redraw();
+                    elwt.set_control_flow(ControlFlow::Poll);
+                } else {
+                    elwt.set_control_flow(ControlFlow::WaitUntil(
+                        Instant::now() + (frame_budget - elapsed),
+                    ));
+                }
             }
             _ => {}
         })

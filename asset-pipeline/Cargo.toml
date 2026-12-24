@@ -8,6 +8,7 @@ description = "3D asset importing and processing for Studworks"
 
 [dependencies]
 gltf = { version = "=1.4.1", features = ["import", "names", "extras"] }
+image = { version = "0.24", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [lints]
 workspace = true

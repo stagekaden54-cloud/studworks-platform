@@ -423,27 +423,31 @@ impl Session {
             .get(from)
             .is_some_and(|player| player.respawn_transform().is_none());
         if needs_spawn {
-            let occupied: Vec<f32> = self
+            let occupied: Vec<[f32; 2]> = self
                 .players
                 .iter()
                 .filter(|player| player.id() != from)
                 .filter_map(|player| {
                     player
                         .respawn_transform()
-                        .map(|transform| transform.position[0])
+                        .map(|transform| [transform.position[0], transform.position[2]])
                 })
                 .collect();
             let mut slot = 0u32;
-            let spawn_x = loop {
-                let x = slot as f32 * 6.0;
-                if occupied.iter().all(|taken| (taken - x).abs() >= 1.0) {
-                    break x;
+            let (spawn_x, spawn_z) = loop {
+                let x = (slot % 10) as f32 * 6.0;
+                let z = (slot / 10) as f32 * 6.0;
+                if occupied
+                    .iter()
+                    .all(|taken| (taken[0] - x).abs() >= 1.0 || (taken[1] - z).abs() >= 1.0)
+                {
+                    break (x, z);
                 }
                 slot = slot.saturating_add(1);
             };
             if let Some(player) = self.players.get_mut(from) {
                 player.set_respawn_transform(Some(Transform::new(
-                    [spawn_x, 2.0, 0.0],
+                    [spawn_x, 2.0, spawn_z],
                     [0.0; 3],
                     [1.0; 3],
                 )));
@@ -772,6 +776,61 @@ mod tests {
             .map(|(_, x)| *x)
             .expect("ninth spawn");
         assert!((first_x - ninth_x).abs() >= 5.0);
+    }
+
+    #[test]
+    fn remote_transforms_replicate_when_characters_have_line_of_sight() {
+        let mut session = Session::new();
+        let first = id(1);
+        let second = id(2);
+        session.handle(first, join("First", ClientPlatform::Windows));
+        session.handle(first, ClientMessage::RequestCharacter);
+        session.handle(second, join("Second", ClientPlatform::Ios));
+        session.handle(second, ClientMessage::RequestCharacter);
+        let _ = session.drain_outbound();
+        session.handle(
+            first,
+            ClientMessage::Input {
+                move_x: 1.0,
+                move_z: 0.0,
+                jump: false,
+            },
+        );
+        for _ in 0..8 {
+            session.tick(0.05);
+        }
+        let saw_remote = session
+            .drain_outbound()
+            .into_iter()
+            .any(|(target, message)| {
+                target == Some(second) && matches!(message, ServerMessage::TransformUpdated { .. })
+            });
+        assert!(saw_remote);
+    }
+
+    #[test]
+    fn later_spawns_stay_on_the_physics_floor() {
+        let mut session = Session::with_max_players(100);
+        for index in 1..=40 {
+            let player = id(index);
+            session.handle(
+                player,
+                join(&format!("P{index:02}xx"), ClientPlatform::Windows),
+            );
+            session.handle(player, ClientMessage::RequestCharacter);
+        }
+        for _ in 0..40 {
+            session.tick(0.05);
+        }
+        let last = session
+            .players()
+            .get(id(40))
+            .and_then(|player| player.character())
+            .and_then(|entity| session.world().transform(entity).copied())
+            .unwrap();
+        assert!(last.position[1] > 0.4, "spawned off the floor: {last:?}");
+        assert!(last.position[0].abs() < 400.0);
+        assert!(last.position[2].abs() < 400.0);
     }
 
     #[test]

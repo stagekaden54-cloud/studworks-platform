@@ -67,6 +67,10 @@ impl std::error::Error for AssetError {}
 
 /// Read a file after enforcing the source-size budget.
 pub fn read_source(path: &Path) -> Result<Vec<u8>, AssetError> {
+    let metadata = fs::metadata(path).map_err(|error| AssetError::Io(error.to_string()))?;
+    if metadata.len() > MAX_FILE_BYTES as u64 {
+        return Err(AssetError::TooLarge(metadata.len() as usize));
+    }
     let data = fs::read(path).map_err(|error| AssetError::Io(error.to_string()))?;
     validate_size(&data)?;
     Ok(data)
@@ -143,6 +147,57 @@ pub fn import_gltf_bytes(data: &[u8]) -> Result<RuntimeMesh, AssetError> {
     Ok(mesh)
 }
 
+/// Import a GLB or glTF file, including external `.bin` buffers and data URIs.
+pub fn import_gltf_path(path: &Path) -> Result<RuntimeMesh, AssetError> {
+    let data = read_source(path)?;
+    if looks_like_script(&data) {
+        return Err(AssetError::ScriptRejected);
+    }
+    let (document, buffers, _images) =
+        gltf::import(path).map_err(|error| AssetError::Malformed(error.to_string()))?;
+    let mut mesh = RuntimeMesh {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        indices: Vec::new(),
+    };
+    for gltf_mesh in document.meshes() {
+        for primitive in gltf_mesh.primitives() {
+            let reader = primitive
+                .reader(|buffer| buffers.get(buffer.index()).map(|data| data.0.as_slice()));
+            let positions = reader
+                .read_positions()
+                .ok_or_else(|| AssetError::Malformed("mesh is missing POSITION".into()))?;
+            let start = mesh.positions.len() as u32;
+            for position in positions {
+                if !position.iter().all(|value| value.is_finite()) {
+                    return Err(AssetError::Malformed("non-finite vertex".into()));
+                }
+                mesh.positions.push(position);
+                mesh.normals.push([0.0, 1.0, 0.0]);
+            }
+            if let Some(normals) = reader.read_normals() {
+                let offset = start as usize;
+                for (index, normal) in normals.enumerate() {
+                    if let Some(slot) = mesh.normals.get_mut(offset + index) {
+                        *slot = normal;
+                    }
+                }
+            }
+            if let Some(indices) = reader.read_indices() {
+                for index in indices.into_u32() {
+                    mesh.indices.push(start + index);
+                }
+            } else {
+                for index in 0..(mesh.positions.len() as u32 - start) {
+                    mesh.indices.push(start + index);
+                }
+            }
+        }
+    }
+    validate_mesh(&mesh)?;
+    Ok(mesh)
+}
+
 /// Import a Wavefront OBJ mesh. Materials and scripts are ignored.
 pub fn import_obj_bytes(data: &[u8]) -> Result<RuntimeMesh, AssetError> {
     validate_size(data)?;
@@ -210,7 +265,10 @@ pub fn import_image_bytes(data: &[u8]) -> Result<ImageAsset, AssetError> {
         return Err(AssetError::ScriptRejected);
     }
     let format = detect_image(data)?;
-    let (width, height) = image_dimensions(data, format)?;
+    let decoded = image::load_from_memory(data)
+        .map_err(|error| AssetError::Malformed(format!("image payload is invalid: {error}")))?;
+    let width = decoded.width();
+    let height = decoded.height();
     if width == 0 || height == 0 || width > MAX_TEXTURE_EDGE || height > MAX_TEXTURE_EDGE {
         return Err(AssetError::Budget(format!(
             "texture {width}x{height} exceeds the {MAX_TEXTURE_EDGE}px budget"
@@ -235,62 +293,6 @@ fn detect_image(data: &[u8]) -> Result<ImageFormat, AssetError> {
             "image must be PNG, JPEG, or WebP".into(),
         ))
     }
-}
-
-fn image_dimensions(data: &[u8], format: ImageFormat) -> Result<(u32, u32), AssetError> {
-    match format {
-        ImageFormat::Png => {
-            if data.len() < 24 {
-                return Err(AssetError::Malformed("truncated PNG".into()));
-            }
-            let width = u32::from_be_bytes(data[16..20].try_into().unwrap());
-            let height = u32::from_be_bytes(data[20..24].try_into().unwrap());
-            Ok((width, height))
-        }
-        ImageFormat::Jpeg => jpeg_dimensions(data),
-        ImageFormat::WebP => webp_dimensions(data),
-    }
-}
-
-fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), AssetError> {
-    let mut index = 2;
-    while index + 9 < data.len() {
-        if data[index] != 0xFF {
-            index += 1;
-            continue;
-        }
-        let marker = data[index + 1];
-        if marker == 0xC0 || marker == 0xC2 {
-            let height = u16::from_be_bytes([data[index + 5], data[index + 6]]) as u32;
-            let width = u16::from_be_bytes([data[index + 7], data[index + 8]]) as u32;
-            return Ok((width, height));
-        }
-        if index + 3 >= data.len() {
-            break;
-        }
-        let length = u16::from_be_bytes([data[index + 2], data[index + 3]]) as usize;
-        index += 2 + length;
-    }
-    Err(AssetError::Malformed(
-        "JPEG is missing a size marker".into(),
-    ))
-}
-
-fn webp_dimensions(data: &[u8]) -> Result<(u32, u32), AssetError> {
-    if data.len() < 30 {
-        return Err(AssetError::Malformed("truncated WebP".into()));
-    }
-    if &data[12..16] == b"VP8X" && data.len() >= 30 {
-        let width = 1 + u32::from_le_bytes([data[24], data[25], data[26], 0]);
-        let height = 1 + u32::from_le_bytes([data[27], data[28], data[29], 0]);
-        return Ok((width, height));
-    }
-    if &data[12..16] == b"VP8 " && data.len() >= 30 {
-        let width = u16::from_le_bytes([data[26], data[27]]) as u32 & 0x3FFF;
-        let height = u16::from_le_bytes([data[28], data[29]]) as u32 & 0x3FFF;
-        return Ok((width, height));
-    }
-    Err(AssetError::Malformed("unsupported WebP layout".into()))
 }
 
 fn validate_mesh(mesh: &RuntimeMesh) -> Result<(), AssetError> {
@@ -359,7 +361,7 @@ pub fn import_path(path: &Path) -> Result<ImportedAsset, AssetError> {
         .map(|ext| ext.to_ascii_lowercase())
         .as_deref()
     {
-        Some("glb") | Some("gltf") => Ok(ImportedAsset::Mesh(import_gltf_bytes(&data)?)),
+        Some("glb") | Some("gltf") => Ok(ImportedAsset::Mesh(import_gltf_path(path)?)),
         Some("obj") => Ok(ImportedAsset::Mesh(import_obj_bytes(&data)?)),
         Some("png") | Some("jpg") | Some("jpeg") | Some("webp") => {
             Ok(ImportedAsset::Image(import_image_bytes(&data)?))
@@ -397,27 +399,66 @@ mod tests {
         );
     }
 
+    fn encode_png(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbaImage::from_pixel(width, height, image::Rgba([20, 40, 60, 255]));
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageOutputFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
     #[test]
     fn reads_png_dimensions() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        png.extend_from_slice(&[0, 0, 0, 13]);
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&32u32.to_be_bytes());
-        png.extend_from_slice(&16u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let png = encode_png(32, 16);
         let image = import_image_bytes(&png).unwrap();
         assert_eq!((image.width, image.height), (32, 16));
         assert_eq!(image.format, ImageFormat::Png);
     }
 
     #[test]
-    fn rejects_oversized_textures() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        png.extend_from_slice(&[0, 0, 0, 13]);
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&4096u32.to_be_bytes());
-        png.extend_from_slice(&4096u32.to_be_bytes());
-        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+    fn rejects_truncated_png_payloads() {
+        let mut png = encode_png(8, 8);
+        png.truncate(32);
         assert!(import_image_bytes(&png).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_textures() {
+        let png = encode_png(MAX_TEXTURE_EDGE + 1, 8);
+        assert!(import_image_bytes(&png).is_err());
+    }
+
+    #[test]
+    fn imports_gltf_with_an_external_buffer() {
+        let dir = std::env::temp_dir().join("studworks-gltf-import");
+        let _ = std::fs::create_dir_all(&dir);
+        let bin = dir.join("tri.bin");
+        let gltf = dir.join("tri.gltf");
+        let mut blob = Vec::new();
+        for value in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            blob.extend_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&bin, &blob).unwrap();
+        std::fs::write(
+            &gltf,
+            r#"{
+              "asset": {"version": "2.0"},
+              "buffers": [{"uri": "tri.bin", "byteLength": 36}],
+              "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+              "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]}],
+              "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+              "nodes": [{"mesh": 0}],
+              "scenes": [{"nodes": [0]}],
+              "scene": 0
+            }"#,
+        )
+        .unwrap();
+        let mesh = import_gltf_path(&gltf).unwrap();
+        assert_eq!(mesh.positions.len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

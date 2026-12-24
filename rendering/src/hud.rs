@@ -141,6 +141,18 @@ pub fn menu_tab_at(x: f32, y: f32, inset: f32) -> Option<MenuTab> {
     }
 }
 
+pub fn settings_quality_contains(x: f32, y: f32, inset: f32) -> bool {
+    let menu_x = MENU_X + inset;
+    let panel_y = MENU_Y + inset + MENU_SIZE + 8.0;
+    x >= menu_x && x <= menu_x + 280.0 && y >= panel_y + 36.0 && y <= panel_y + 64.0
+}
+
+pub fn settings_fps_contains(x: f32, y: f32, inset: f32) -> bool {
+    let menu_x = MENU_X + inset;
+    let panel_y = MENU_Y + inset + MENU_SIZE + 8.0;
+    x >= menu_x && x <= menu_x + 280.0 && y >= panel_y + 64.0 && y <= panel_y + 92.0
+}
+
 pub struct Hud {
     pipeline: wgpu::RenderPipeline,
     vb: wgpu::Buffer,

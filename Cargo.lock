@@ -2771,6 +2771,7 @@ name = "studworks-asset-pipeline"
 version = "0.1.0"
 dependencies = [
  "gltf",
+ "image 0.24.9",
 ]
 
 [[package]]

@@ -71,7 +71,7 @@ impl PhysicsWorld {
             .translation(vector![0.0, -0.5, 0.0])
             .build();
         let handle = self.rigid_body_set.insert(body);
-        let collider = ColliderBuilder::cuboid(200.0, 0.5, 200.0)
+        let collider = ColliderBuilder::cuboid(400.0, 0.5, 400.0)
             .friction(0.9)
             .build();
         self.collider_set
@@ -236,7 +236,17 @@ impl PhysicsWorld {
             return true;
         }
         let ray = Ray::new(origin, delta / distance);
-        let filter = QueryFilter::default().exclude_sensors();
+        let character_bodies: Vec<RigidBodyHandle> =
+            self.characters.values().map(|body| body.body).collect();
+        let predicate = |_handle: ColliderHandle, collider: &Collider| {
+            collider
+                .parent()
+                .map(|parent| !character_bodies.contains(&parent))
+                .unwrap_or(true)
+        };
+        let filter = QueryFilter::default()
+            .exclude_sensors()
+            .predicate(&predicate);
         match self.query_pipeline.cast_ray(
             &self.rigid_body_set,
             &self.collider_set,
@@ -326,5 +336,17 @@ mod tests {
         let phys = PhysicsWorld::new();
         assert!(!phys.has_line_of_sight([14.0, 2.0, -8.0], [14.0, 2.0, -24.0]));
         assert!(phys.has_line_of_sight([0.0, 3.0, 0.0], [6.0, 3.0, 0.0]));
+    }
+
+    #[test]
+    fn character_capsules_do_not_block_line_of_sight() {
+        let mut phys = PhysicsWorld::new();
+        let first = PlayerId::new(1).unwrap();
+        let second = PlayerId::new(2).unwrap();
+        phys.spawn_character(first, &Transform::new([0.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        phys.spawn_character(second, &Transform::new([6.0, 2.0, 0.0], [0.0; 3], [1.0; 3]));
+        let from = phys.character_transform(first).unwrap().position;
+        let to = phys.character_transform(second).unwrap().position;
+        assert!(phys.has_line_of_sight(from, to));
     }
 }
