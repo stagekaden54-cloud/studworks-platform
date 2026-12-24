@@ -351,21 +351,30 @@ This section tracks what is present in the consolidated source repository, not m
 - [x] **Windows executable CI:** automated Windows x64 release builds for `studWorks.exe` and `studWorksServer.exe`, with build artifacts.
 - [x] **Linux quality-check workflow:** formatting, tests, and Clippy checks are configured; the merged baseline passed these checks.
 - [x] **Original content files:** Studworks avatar mesh files and UI texture assets are included.
+- [x] **Classic rig, hitboxes, quality presets, diagnostics, and native scene format:** engine-core now owns Classic proportions, standing hitboxes, quality/FPS helpers, a rolling frame profiler, and the versioned Starter Place scene.
+- [x] **Audio foundation:** Kira-backed mixer with generated jump, footstep, and UI sounds, volume/mute controls, and a silent fallback for tests and hosts without a device.
+- [x] **Asset pipeline foundation:** GLB/glTF, OBJ, PNG, JPEG, and WebP import with size, triangle, and texture budgets. Imported scripts are rejected and never executed.
+- [x] **Permission-checked Luau workspace bindings:** scripts can read `workspace` by default. Mutations enqueue server-authoritative commands that the host applies after validation.
+- [x] **Play HUD, chat, and reset:** the S menu has Players, Settings, and Controls tabs. Slash opens chat. The server filters chat and replicates the masked text. Reset returns the character to spawn. Windows and iOS roster badges are shown from the platform the server accepted.
+- [x] **Interest and hitbox checks:** character transforms are withheld when scenery blocks line of sight. Physics exposes Classic hitbox overlap tests.
+- [x] **Studio foundation:** `studWorksStudio --headless` loads the Starter Place, prints Explorer entries, and runs a read-only Luau boot script. The default launch opens the windowed Starter Place view.
+- [x] **iOS player client foundation:** `StudworksPlayer` builds for the iOS simulator and device. The simulator launch showed the Classic play scene, touch Jump control, and backpack icon.
+- [x] **Windows and iOS client compile path:** local Windows x64 GNU builds produced `studWorks.exe`, and local iOS builds produced simulator and device `StudworksPlayer` binaries. CI is configured to build the Windows MSVC client and the iOS client. Other platform clients were not compiled.
 
 ### Present but still scaffolding / not complete
-- [ ] **Audio:** crate exists, but full engine audio features are not implemented.
-- [ ] **Asset pipeline:** crate exists, but full import, validation, conversion, and packaging pipeline is not implemented.
-- [ ] **Full Studworks Studio editor:** not implemented in this source tree.
+- [ ] **Full Studworks Studio editor:** the Studio foundation loads the Starter Place, but the ribbon, dockable panels, and editing tools are not complete.
 - [ ] **Platform website and production backend:** described in this blueprint; not implemented by the copied engine source.
 - [ ] **Production account system and signed launch tickets:** not implemented; the current shared private-server join token is an interim access gate.
 - [ ] **Production-ready multiplayer authority, persistence, moderation, economy, and live operations:** not complete.
 - [ ] **Production packaging, signing, auto-update, and release distribution:** not complete.
-- [ ] **iOS, Android, Xbox, PlayStation, macOS, Linux release support:** not verified as shippable builds.
+- [ ] **Android, Xbox, PlayStation, macOS, Linux release support:** not verified as shippable builds. Official client compiles in this change are Windows and iOS only.
 - [ ] **Production performance, security, compatibility, and scale certification:** not complete.
+- [ ] **iOS App Store packaging, signing, and App Attest:** the simulator client runs, but store signing and attestation are not complete.
+- [ ] **iOS device audio output:** the iOS client currently keeps the silent mixer so CoreAudio does not deadlock during scene startup.
 
 ### Pending work (not counted as complete)
-- [ ] Permission-checked Luau `workspace` engine bindings from [PR #6](https://github.com/stagekaden54-cloud/studworks/pull/6). This change is still unmerged and its latest CI formatting check failed; it must be corrected and verified before it is included in the completed checklist.
-- [ ] Replace direct script-side shared-world mutation with a server-authoritative command/transaction boundary before production use.
+- [x] Permission-checked Luau `workspace` engine bindings, rewritten here with a command queue instead of direct world mutation.
+- [x] Replace direct script-side shared-world mutation with a server-authoritative command/transaction boundary.
 
 ### Verification record
 - The merged engine baseline previously passed the repository's Linux format/test/lint checks and Windows x64 executable build in GitHub Actions.
@@ -375,6 +384,7 @@ This section tracks what is present in the consolidated source repository, not m
 - The classic play scene was verified locally on Windows: the play window showed a six-part body with head, torso, arms, and legs on a studded baseplate, and WASD still moved the character. Rendering tests, workspace tests, Clippy, and formatting checks passed locally.
 - Play animation and the player list were verified locally on Windows: walking swung the arms and legs, jumping raised the arms, the black S button opened and closed the player list, and two Windows clients appeared as SecondPlayer and WindowPlayer with a platform badge after each name. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
 - Mouse camera and the play scene look were verified locally on Windows: the pointer stayed visible, right-drag orbited the camera, the wheel zoomed, WASD followed the orbited camera, and the scene showed studded ground, clouds, trees, buildings, block heads, and two players standing apart. A pitched-down zoom-out kept the camera above the ground. A protocol test confirmed that a ninth join does not reuse the first player's spawn while that player is still connected. Workspace `cargo fmt --all -- --check`, `cargo test --workspace --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed locally.
+- Engine systems, Windows, and iOS clients were verified locally on macOS: workspace tests, Clippy, and formatting passed; `studWorks.exe` built for Windows x64; `StudworksPlayer` built for the iOS simulator and device; the iOS simulator launched the Classic play scene with the touch Jump control; `studWorks --headless` and `studWorksStudio --headless` completed. Android, Linux, macOS, Xbox, and PlayStation clients were not compiled.
 
 ### Update policy
 Whenever an engine or platform feature is implemented, update this entire checklist in the same change: add the new capability, reassess related unchecked items, preserve the distinction between implemented foundations and production-ready features, and record the relevant test/build verification. Do not check off planned, scaffold-only, unmerged, or unverified work.

@@ -16,6 +16,11 @@ Not affiliated with Roblox. This repository holds original Studworks code — ne
 | `physics/` | Rapier3D physics |
 | `player-system/` | Player identity and character lifecycle |
 | `game-server/` | Authoritative game server |
+| `scripting/` | Sandboxed Luau runtime and permission-checked workspace commands |
+| `audio/` | Kira audio mixer and generated engine sounds |
+| `asset-pipeline/` | GLB/glTF, OBJ, and image import with validation budgets |
+| `studio/` | Studio foundation and Starter Place loader |
+| `ios-client/` | iOS player client |
 
 Each folder containing a Rust component has its own Cargo package. The root `Cargo.toml` ties them together as one workspace.
 
@@ -45,6 +50,14 @@ After setting the required environment variables in the server and client enviro
 cargo run -p studworks-game-server -- 0.0.0.0:7777
 cargo run -p studworks-desktop-client -- --join 127.0.0.1:7777 Player
 ```
+
+Official player-client compiles in this repository are Windows and iOS. Build the iOS client with:
+
+```bash
+cargo build --release --target aarch64-apple-ios-sim -p studworks-ios-client --bin StudworksPlayer
+cargo build --release --target aarch64-apple-ios -p studworks-ios-client --bin StudworksPlayer
+```
+
 
 `--join` opens the windowed play client. WASD moves the local character, Space jumps, and the renderer draws a six-part Classic body from server-authoritative positions. Use `--join-smoke` for the short console handshake.
 

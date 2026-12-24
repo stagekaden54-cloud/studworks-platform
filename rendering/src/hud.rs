@@ -67,23 +67,78 @@ const UNIFORM_STRIDE: u64 = 256;
 const GLYPH_CAPACITY: usize = 2048;
 const BADGE_CAPACITY: usize = 128;
 
-/// One name in the player list. The Windows badge is shown only when the server accepted Windows.
+/// Platform badge accepted by the server for one roster row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudPlatformBadge {
+    None,
+    Windows,
+    Ios,
+}
+
+/// One name in the player list. Badges appear only for platforms the server accepted.
 #[derive(Clone, Debug)]
 pub struct HudRosterRow {
     pub username: String,
-    pub show_windows_badge: bool,
+    pub badge: HudPlatformBadge,
+}
+
+/// Active tab in the S system menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuTab {
+    #[default]
+    Players,
+    Settings,
+    Controls,
+}
+
+/// Snapshot of HUD state for one frame.
+pub struct HudFrame<'a> {
+    pub show_menu: bool,
+    pub menu_open: bool,
+    pub menu_tab: MenuTab,
+    pub roster: &'a [HudRosterRow],
+    pub list_scroll: usize,
+    pub chat_open: bool,
+    pub chat_lines: &'a [String],
+    pub chat_draft: &'a str,
+    pub quality_label: &'a str,
+    pub fps_cap: u32,
+    pub show_touch: bool,
+    pub safe_inset: f32,
 }
 
 const MENU_X: f32 = 16.0;
 const MENU_Y: f32 = 16.0;
 const MENU_SIZE: f32 = 44.0;
 
-pub fn menu_button_contains(x: f32, y: f32) -> bool {
-    let cx = MENU_X + MENU_SIZE * 0.5;
-    let cy = MENU_Y + MENU_SIZE * 0.5;
+pub fn menu_button_contains_inset(x: f32, y: f32, inset: f32) -> bool {
+    let cx = MENU_X + inset + MENU_SIZE * 0.5;
+    let cy = MENU_Y + inset + MENU_SIZE * 0.5;
     let dx = x - cx;
     let dy = y - cy;
     dx * dx + dy * dy <= (MENU_SIZE * 0.5) * (MENU_SIZE * 0.5)
+}
+
+pub fn chat_button_contains(x: f32, y: f32, inset: f32) -> bool {
+    let left = MENU_X + inset + MENU_SIZE + 4.0;
+    let top = MENU_Y + inset;
+    x >= left && x <= left + 28.0 && y >= top && y <= top + MENU_SIZE
+}
+
+pub fn menu_tab_at(x: f32, y: f32, inset: f32) -> Option<MenuTab> {
+    let menu_x = MENU_X + inset;
+    let panel_y = MENU_Y + inset + MENU_SIZE + 8.0;
+    if y < panel_y || y > panel_y + 28.0 || x < menu_x || x > menu_x + 280.0 {
+        return None;
+    }
+    let local = x - menu_x;
+    if local < 90.0 {
+        Some(MenuTab::Players)
+    } else if local < 180.0 {
+        Some(MenuTab::Settings)
+    } else {
+        Some(MenuTab::Controls)
+    }
 }
 
 pub struct Hud {
@@ -104,6 +159,10 @@ pub struct Hud {
     badge_ub: wgpu::Buffer,
     badge_bg: wgpu::BindGroup,
     badge_cursor: std::cell::Cell<usize>,
+    _ios_tex: wgpu::Texture,
+    ios_ub: wgpu::Buffer,
+    ios_bg: wgpu::BindGroup,
+    ios_cursor: std::cell::Cell<usize>,
     /// 0.0 ..= 1.0
     pub health: f32,
 }
@@ -436,6 +495,45 @@ impl Hud {
                 },
             ],
         });
+        let ios_badge = upload_sprite(
+            device,
+            queue,
+            &bgl,
+            &sampler,
+            &ios_badge_image(),
+            "ios-badge",
+        );
+        let ios_view = ios_badge
+            ._tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let ios_ub = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ios-u"),
+            size: UNIFORM_STRIDE * BADGE_CAPACITY as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let ios_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ios-bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &ios_ub,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(std::mem::size_of::<UiUniform>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&ios_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
 
         log::info!("HUD loaded (health bar, backpack, player menu)");
 
@@ -457,6 +555,10 @@ impl Hud {
             badge_ub,
             badge_bg,
             badge_cursor: std::cell::Cell::new(0),
+            _ios_tex: ios_badge._tex,
+            ios_ub,
+            ios_bg,
+            ios_cursor: std::cell::Cell::new(0),
             health: 1.0,
         }
     }
@@ -523,6 +625,38 @@ impl Hud {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn draw_ios_badge<'a>(
+        &'a self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'a>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) {
+        let index = self.ios_cursor.get();
+        if index >= BADGE_CAPACITY {
+            return;
+        }
+        self.ios_cursor.set(index + 1);
+        let offset = index as u64 * UNIFORM_STRIDE;
+        let proj = Mat4::orthographic_rh(0.0, screen_w, screen_h, 0.0, -1.0, 1.0);
+        let model = Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
+            * Mat4::from_scale(glam::Vec3::new(w, h, 1.0));
+        let u = UiUniform {
+            view_proj: (proj * model).to_cols_array_2d(),
+            tint: [1.0, 1.0, 1.0, 1.0],
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+        };
+        queue.write_buffer(&self.ios_ub, offset, bytemuck::bytes_of(&u));
+        pass.set_bind_group(0, &self.ios_bg, &[offset as u32]);
+        pass.set_vertex_buffer(0, self.vb.slice(..));
+        pass.draw(0..6, 0..1);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_glyph<'a>(
         &'a self,
         queue: &wgpu::Queue,
@@ -583,21 +717,19 @@ impl Hud {
         pass: &mut wgpu::RenderPass<'a>,
         screen_w: f32,
         screen_h: f32,
-        show_menu: bool,
-        menu_open: bool,
-        roster: &[HudRosterRow],
-        list_scroll: usize,
+        frame: &HudFrame<'_>,
     ) {
         pass.set_pipeline(&self.pipeline);
         self.glyph_cursor.set(0);
         self.badge_cursor.set(0);
+        self.ios_cursor.set(0);
 
         let bar_h = 22.0f32;
         let bar_w = 220.0f32;
-        let margin = 16.0f32;
+        let margin = 16.0 + frame.safe_inset;
         let cap_w = 12.0f32;
-        let x0 = if show_menu {
-            MENU_X + MENU_SIZE + 12.0
+        let x0 = if frame.show_menu {
+            MENU_X + frame.safe_inset + MENU_SIZE + 12.0
         } else {
             margin
         };
@@ -679,13 +811,15 @@ impl Hud {
             [1.0, 1.0, 1.0, 1.0],
         );
 
-        if show_menu {
+        if frame.show_menu {
+            let menu_x = MENU_X + frame.safe_inset;
+            let menu_y = MENU_Y + frame.safe_inset;
             self.draw_sprite(
                 queue,
                 pass,
                 &self.circle,
-                MENU_X,
-                MENU_Y,
+                menu_x,
+                menu_y,
                 MENU_SIZE,
                 MENU_SIZE,
                 screen_w,
@@ -696,33 +830,49 @@ impl Hud {
                 queue,
                 pass,
                 'S',
-                MENU_X + 14.5,
-                MENU_Y + 11.5,
+                menu_x + 14.5,
+                menu_y + 11.5,
                 3.0,
                 screen_w,
                 screen_h,
             );
+            self.draw_text(
+                queue,
+                pass,
+                "/",
+                menu_x + MENU_SIZE + 10.0,
+                menu_y + 12.0,
+                2.4,
+                screen_w,
+                screen_h,
+            );
 
-            if menu_open {
+            if frame.menu_open {
                 let row_h = 28.0;
-                let panel_w = 250.0;
-                let panel_y = MENU_Y + MENU_SIZE + 8.0;
-                let max_rows = (((screen_h - panel_y - 48.0) / row_h).floor() as usize).max(1);
-                let start = list_scroll.min(roster.len().saturating_sub(1));
+                let panel_w = 280.0;
+                let panel_y = menu_y + MENU_SIZE + 8.0;
+                let roster = frame.roster;
+                let max_rows = (((screen_h - panel_y - 88.0) / row_h).floor() as usize).max(1);
+                let start = frame.list_scroll.min(roster.len().saturating_sub(1));
                 let remaining = roster.len().saturating_sub(start);
                 let visible = remaining.min(max_rows);
                 let hidden = remaining.saturating_sub(visible);
-                let shown = if roster.is_empty() {
-                    1
-                } else {
-                    visible + usize::from(hidden > 0)
+                let shown = match frame.menu_tab {
+                    MenuTab::Players => {
+                        if roster.is_empty() {
+                            1
+                        } else {
+                            visible + usize::from(hidden > 0)
+                        }
+                    }
+                    MenuTab::Settings | MenuTab::Controls => 4,
                 };
-                let panel_h = 36.0 + shown as f32 * row_h;
+                let panel_h = 64.0 + shown as f32 * row_h;
                 self.draw_sprite(
                     queue,
                     pass,
                     &self.panel,
-                    MENU_X,
+                    menu_x,
                     panel_y,
                     panel_w,
                     panel_h,
@@ -733,69 +883,211 @@ impl Hud {
                 self.draw_text(
                     queue,
                     pass,
-                    "Players",
-                    MENU_X + 12.0,
+                    "Players  Settings  Controls",
+                    menu_x + 12.0,
                     panel_y + 10.0,
-                    2.0,
+                    1.6,
                     screen_w,
                     screen_h,
                 );
-                if roster.is_empty() {
-                    self.draw_text(
-                        queue,
-                        pass,
-                        "Waiting",
-                        MENU_X + 12.0,
-                        panel_y + 40.0,
-                        2.0,
-                        screen_w,
-                        screen_h,
-                    );
-                }
-                for (index, row) in roster.iter().skip(start).take(visible).enumerate() {
-                    let y = panel_y + 36.0 + index as f32 * row_h;
-                    let end = self.draw_text(
-                        queue,
-                        pass,
-                        &row.username,
-                        MENU_X + 12.0,
-                        y,
-                        2.0,
-                        screen_w,
-                        screen_h,
-                    );
-                    if row.show_windows_badge {
-                        self.draw_badge(
+                match frame.menu_tab {
+                    MenuTab::Players => {
+                        if roster.is_empty() {
+                            self.draw_text(
+                                queue,
+                                pass,
+                                "Waiting",
+                                menu_x + 12.0,
+                                panel_y + 40.0,
+                                2.0,
+                                screen_w,
+                                screen_h,
+                            );
+                        }
+                        for (index, row) in roster.iter().skip(start).take(visible).enumerate() {
+                            let y = panel_y + 40.0 + index as f32 * row_h;
+                            let end = self.draw_text(
+                                queue,
+                                pass,
+                                &row.username,
+                                menu_x + 12.0,
+                                y,
+                                2.0,
+                                screen_w,
+                                screen_h,
+                            );
+                            match row.badge {
+                                HudPlatformBadge::Windows => self.draw_badge(
+                                    queue,
+                                    pass,
+                                    end + 6.0,
+                                    y - 2.0,
+                                    18.0,
+                                    18.0,
+                                    screen_w,
+                                    screen_h,
+                                ),
+                                HudPlatformBadge::Ios => self.draw_ios_badge(
+                                    queue,
+                                    pass,
+                                    end + 6.0,
+                                    y - 2.0,
+                                    18.0,
+                                    18.0,
+                                    screen_w,
+                                    screen_h,
+                                ),
+                                HudPlatformBadge::None => {}
+                            }
+                        }
+                        if hidden > 0 {
+                            let label = format!("+{hidden}");
+                            self.draw_text(
+                                queue,
+                                pass,
+                                &label,
+                                menu_x + 12.0,
+                                panel_y + 40.0 + visible as f32 * row_h,
+                                2.0,
+                                screen_w,
+                                screen_h,
+                            );
+                        }
+                    }
+                    MenuTab::Settings => {
+                        let quality = format!("Quality {}", frame.quality_label);
+                        let fps = format!("FPS {}", frame.fps_cap);
+                        self.draw_text(
                             queue,
                             pass,
-                            end + 6.0,
-                            y - 2.0,
-                            18.0,
-                            18.0,
+                            &quality,
+                            menu_x + 12.0,
+                            panel_y + 40.0,
+                            2.0,
+                            screen_w,
+                            screen_h,
+                        );
+                        self.draw_text(
+                            queue,
+                            pass,
+                            &fps,
+                            menu_x + 12.0,
+                            panel_y + 68.0,
+                            2.0,
+                            screen_w,
+                            screen_h,
+                        );
+                        self.draw_text(
+                            queue,
+                            pass,
+                            "Leave L  Reset R",
+                            menu_x + 12.0,
+                            panel_y + 96.0,
+                            2.0,
+                            screen_w,
+                            screen_h,
+                        );
+                    }
+                    MenuTab::Controls => {
+                        let line = if frame.show_touch {
+                            "Touch stick and Jump"
+                        } else {
+                            "WASD Space RMB wheel"
+                        };
+                        self.draw_text(
+                            queue,
+                            pass,
+                            line,
+                            menu_x + 12.0,
+                            panel_y + 40.0,
+                            2.0,
                             screen_w,
                             screen_h,
                         );
                     }
                 }
-                if hidden > 0 {
-                    let label = format!("+{hidden}");
+            }
+
+            if frame.chat_open {
+                let chat_y = screen_h - 180.0 - frame.safe_inset;
+                self.draw_sprite(
+                    queue,
+                    pass,
+                    &self.panel,
+                    menu_x,
+                    chat_y,
+                    360.0,
+                    150.0,
+                    screen_w,
+                    screen_h,
+                    [1.0, 1.0, 1.0, 0.85],
+                );
+                for (index, line) in frame.chat_lines.iter().rev().take(5).enumerate() {
                     self.draw_text(
                         queue,
                         pass,
-                        &label,
-                        MENU_X + 12.0,
-                        panel_y + 36.0 + visible as f32 * row_h,
-                        2.0,
+                        line,
+                        menu_x + 8.0,
+                        chat_y + 8.0 + index as f32 * 20.0,
+                        1.6,
                         screen_w,
                         screen_h,
                     );
                 }
+                let draft = format!("> {}", frame.chat_draft);
+                self.draw_text(
+                    queue,
+                    pass,
+                    &draft,
+                    menu_x + 8.0,
+                    chat_y + 120.0,
+                    1.6,
+                    screen_w,
+                    screen_h,
+                );
             }
+        }
+
+        if frame.show_touch {
+            self.draw_sprite(
+                queue,
+                pass,
+                &self.circle,
+                28.0,
+                screen_h - 148.0 - frame.safe_inset,
+                96.0,
+                96.0,
+                screen_w,
+                screen_h,
+                [1.0, 1.0, 1.0, 0.7],
+            );
+            self.draw_sprite(
+                queue,
+                pass,
+                &self.circle,
+                screen_w - 124.0,
+                screen_h - 148.0 - frame.safe_inset,
+                80.0,
+                80.0,
+                screen_w,
+                screen_h,
+                [1.0, 1.0, 1.0, 0.7],
+            );
+            self.draw_text(
+                queue,
+                pass,
+                "Jump",
+                screen_w - 108.0,
+                screen_h - 120.0 - frame.safe_inset,
+                1.8,
+                screen_w,
+                screen_h,
+            );
         }
     }
 }
 
-const FONT_CHARS: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+const FONT_CHARS: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz./:#>-";
 const GLYPH_W: u32 = 6;
 const GLYPH_H: u32 = 8;
 const ATLAS_COLS: u32 = 16;
@@ -886,6 +1178,12 @@ fn glyph_bits(ch: char) -> [u8; 7] {
         'y' => [0x00, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x0E],
         'z' => [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F],
         '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        '/' => [0x01, 0x02, 0x04, 0x04, 0x08, 0x10, 0x10],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '#' => [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
+        '>' => [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
         _ => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
     }
 }
@@ -935,6 +1233,21 @@ fn circle_image() -> image::RgbaImage {
     img
 }
 
+fn ios_badge_image() -> image::RgbaImage {
+    let mut img = image::RgbaImage::new(16, 16);
+    for y in 1..15 {
+        for x in 4..12 {
+            img.put_pixel(x, y, image::Rgba([220, 220, 225, 255]));
+        }
+    }
+    for y in 3..13 {
+        for x in 5..11 {
+            img.put_pixel(x, y, image::Rgba([40, 44, 52, 255]));
+        }
+    }
+    img
+}
+
 fn windows_badge_image() -> image::RgbaImage {
     let mut img = image::RgbaImage::new(16, 16);
     let panes = [
@@ -955,12 +1268,12 @@ fn windows_badge_image() -> image::RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    use super::{glyph_uv, menu_button_contains};
+    use super::{glyph_uv, menu_button_contains_inset};
 
     #[test]
     fn menu_button_hit_uses_the_circle() {
-        assert!(menu_button_contains(38.0, 38.0));
-        assert!(!menu_button_contains(8.0, 8.0));
+        assert!(menu_button_contains_inset(38.0, 38.0, 0.0));
+        assert!(!menu_button_contains_inset(8.0, 8.0, 0.0));
     }
 
     #[test]
@@ -968,5 +1281,7 @@ mod tests {
         assert!(glyph_uv('S').is_some());
         assert!(glyph_uv('_').is_some());
         assert!(glyph_uv('9').is_some());
+        assert!(glyph_uv('/').is_some());
+        assert!(glyph_uv('#').is_some());
     }
 }

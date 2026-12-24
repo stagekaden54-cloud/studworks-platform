@@ -1,6 +1,9 @@
 //! Windowed client: sky, studded baseplate, six-part Classic body, HUD, and look.
 
-use crate::hud::{menu_button_contains, Hud, HudRosterRow};
+use crate::hud::{
+    chat_button_contains, menu_button_contains_inset, menu_tab_at, Hud, HudFrame, HudPlatformBadge,
+    HudRosterRow, MenuTab,
+};
 use crate::mesh::{load_mesh_file, unit_cube, LitVertex, LoadedMesh};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -8,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use studworks_audio::{AudioEngine, SoundId};
+use studworks_engine_core::{next_fps_cap, QualityPreset};
 use winit::{
     dpi::LogicalSize,
     event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
@@ -24,11 +29,11 @@ pub struct PlayCharacter {
     pub is_local: bool,
 }
 
-/// One roster row shown in the player list. The badge flag comes from the server.
+/// One roster row shown in the player list. The badge comes from the server.
 #[derive(Clone, Debug)]
 pub struct PlayRosterEntry {
     pub username: String,
-    pub show_windows_badge: bool,
+    pub badge: HudPlatformBadge,
 }
 
 /// Latest local movement request collected from the play window.
@@ -45,6 +50,10 @@ struct PlayInner {
     controls: PlayControls,
     status: String,
     jump_held: bool,
+    chat: Vec<String>,
+    pending_chat: Option<String>,
+    reset_requested: bool,
+    leave_requested: bool,
 }
 
 /// Shared state between the network thread and the windowed play loop.
@@ -61,6 +70,10 @@ impl PlayBridge {
                 controls: PlayControls::default(),
                 status: "Connecting".to_owned(),
                 jump_held: false,
+                chat: Vec::new(),
+                pending_chat: None,
+                reset_requested: false,
+                leave_requested: false,
             }),
         }
     }
@@ -128,6 +141,62 @@ impl PlayBridge {
             inner.jump_held = held;
         }
     }
+
+    pub fn set_chat(&self, chat: Vec<String>) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.chat = chat;
+        }
+    }
+
+    pub fn chat(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .map(|inner| inner.chat.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn queue_chat(&self, text: String) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.pending_chat = Some(text);
+        }
+    }
+
+    pub fn take_chat(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|mut inner| inner.pending_chat.take())
+    }
+
+    pub fn request_reset(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.reset_requested = true;
+        }
+    }
+
+    pub fn take_reset(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|mut inner| {
+                let requested = inner.reset_requested;
+                inner.reset_requested = false;
+                requested
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn request_leave(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.leave_requested = true;
+        }
+    }
+
+    pub fn leave_requested(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|inner| inner.leave_requested)
+            .unwrap_or(false)
+    }
 }
 
 impl Default for PlayBridge {
@@ -145,68 +214,18 @@ pub struct SceneBox {
 
 /// Buildings and block trees placed around the spawn area.
 pub fn play_scenery() -> Vec<(SceneBox, [f32; 4])> {
-    let mut scenery = vec![
-        (
-            SceneBox {
-                center: Vec3::new(14.0, 2.0, -16.0),
-                half: Vec3::new(3.2, 2.0, 2.4),
-            },
-            [0.78, 0.80, 0.84, 1.0],
-        ),
-        (
-            SceneBox {
-                center: Vec3::new(14.0, 4.3, -16.0),
-                half: Vec3::new(3.4, 0.3, 2.6),
-            },
-            [0.55, 0.28, 0.22, 1.0],
-        ),
-        (
-            SceneBox {
-                center: Vec3::new(-18.0, 3.0, -12.0),
-                half: Vec3::new(2.2, 3.0, 2.2),
-            },
-            [0.62, 0.66, 0.72, 1.0],
-        ),
-        (
-            SceneBox {
-                center: Vec3::new(8.0, 0.7, -10.0),
-                half: Vec3::new(2.4, 0.7, 1.2),
-            },
-            [0.86, 0.55, 0.22, 1.0],
-        ),
-    ];
-    let tree_spots = [
-        Vec3::new(-16.0, 0.0, -10.0),
-        Vec3::new(10.0, 0.0, -16.0),
-        Vec3::new(-18.0, 0.0, 12.0),
-        Vec3::new(28.0, 0.0, 16.0),
-        Vec3::new(34.0, 0.0, -14.0),
-        Vec3::new(48.0, 0.0, 10.0),
-    ];
-    for spot in tree_spots {
-        scenery.push((
-            SceneBox {
-                center: spot + Vec3::new(0.0, 1.6, 0.0),
-                half: Vec3::new(0.35, 1.6, 0.35),
-            },
-            [0.42, 0.26, 0.14, 1.0],
-        ));
-        scenery.push((
-            SceneBox {
-                center: spot + Vec3::new(0.0, 3.6, 0.0),
-                half: Vec3::new(1.7, 1.3, 1.7),
-            },
-            [0.18, 0.55, 0.22, 1.0],
-        ));
-        scenery.push((
-            SceneBox {
-                center: spot + Vec3::new(0.0, 4.8, 0.0),
-                half: Vec3::new(1.15, 0.8, 1.15),
-            },
-            [0.24, 0.64, 0.26, 1.0],
-        ));
-    }
-    scenery
+    studworks_engine_core::play_scenery()
+        .into_iter()
+        .map(|(scene_box, color)| {
+            (
+                SceneBox {
+                    center: Vec3::from_array(scene_box.center),
+                    half: Vec3::from_array(scene_box.half),
+                },
+                color,
+            )
+        })
+        .collect()
 }
 
 fn point_in_box(point: Vec3, scene_box: SceneBox, pad: f32) -> bool {
@@ -570,13 +589,17 @@ struct MeshGpu {
 }
 
 fn find_content() -> Option<PathBuf> {
-    [
+    let mut candidates = vec![
         PathBuf::from("content"),
         PathBuf::from("../content"),
         PathBuf::from("../../content"),
-    ]
-    .into_iter()
-    .find(|p| p.is_dir())
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("content"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_dir())
 }
 
 fn sky_cube_verts() -> Vec<[f32; 3]> {
@@ -704,8 +727,17 @@ struct App {
     last_frame: Instant,
     cursor: (f32, f32),
     menu_open: bool,
+    menu_tab: MenuTab,
     list_scroll: usize,
     right_drag: bool,
+    chat_open: bool,
+    chat_draft: String,
+    quality: QualityPreset,
+    fps_cap: u32,
+    audio: AudioEngine,
+    touch_move: Option<(f32, f32)>,
+    show_touch: bool,
+    safe_inset: f32,
 }
 
 impl App {
@@ -1030,8 +1062,17 @@ impl App {
             last_frame: Instant::now(),
             cursor: (0.0, 0.0),
             menu_open: false,
+            menu_tab: MenuTab::Players,
             list_scroll: 0,
             right_drag: false,
+            chat_open: false,
+            chat_draft: String::new(),
+            quality: QualityPreset::High,
+            fps_cap: 60,
+            audio: AudioEngine::silent(),
+            touch_move: None,
+            show_touch: cfg!(target_os = "ios"),
+            safe_inset: if cfg!(target_os = "ios") { 24.0 } else { 0.0 },
         }
     }
 
@@ -1111,16 +1152,26 @@ impl App {
         Vec3::new(0.0, 3.15, 0.0)
     }
 
+    fn ensure_audio_device(&mut self) {
+        if !self.audio.has_device() && cfg!(target_os = "windows") {
+            self.audio = AudioEngine::with_device();
+        }
+    }
+
     fn apply_held_movement(&self) {
         let Some(play) = self.play.as_ref() else {
             return;
         };
-        let (move_x, move_z) = movement_from_keys(
+        let (mut move_x, mut move_z) = movement_from_keys(
             self.held_keys.contains(&KeyCode::KeyW),
             self.held_keys.contains(&KeyCode::KeyS),
             self.held_keys.contains(&KeyCode::KeyA),
             self.held_keys.contains(&KeyCode::KeyD),
         );
+        if let Some((touch_x, touch_z)) = self.touch_move {
+            move_x = touch_x;
+            move_z = touch_z;
+        }
         let (world_x, world_z) = camera_relative_move(move_x, move_z, self.yaw);
         play.set_move(world_x, world_z);
         play.set_jump_held(self.held_keys.contains(&KeyCode::Space));
@@ -1242,20 +1293,36 @@ impl App {
                         .into_iter()
                         .map(|entry| HudRosterRow {
                             username: entry.username,
-                            show_windows_badge: entry.show_windows_badge,
+                            badge: entry.badge,
                         })
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            let chat_lines = self
+                .play
+                .as_ref()
+                .map(|play| play.chat())
+                .unwrap_or_default();
+            let hud_frame = HudFrame {
+                show_menu: self.play.is_some(),
+                menu_open: self.menu_open,
+                menu_tab: self.menu_tab,
+                roster: &roster,
+                list_scroll: self.list_scroll,
+                chat_open: self.chat_open,
+                chat_lines: &chat_lines,
+                chat_draft: &self.chat_draft,
+                quality_label: self.quality.label(),
+                fps_cap: self.fps_cap,
+                show_touch: self.show_touch,
+                safe_inset: self.safe_inset,
+            };
             self.hud.draw(
                 &self.queue,
                 &mut pass,
                 self.config.width as f32,
                 self.config.height as f32,
-                self.play.is_some(),
-                self.menu_open,
-                &roster,
-                self.list_scroll,
+                &hud_frame,
             );
         }
 
@@ -1292,11 +1359,71 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                     }
                     app.cursor = next;
                 }
+                WindowEvent::Touch(touch) => {
+                    let x = touch.location.x as f32;
+                    let y = touch.location.y as f32;
+                    let height = app.size.height as f32;
+                    let width = app.size.width as f32;
+                    match touch.phase {
+                        winit::event::TouchPhase::Started | winit::event::TouchPhase::Moved => {
+                            if y > height - 160.0 && x < 140.0 {
+                                let cx = 76.0;
+                                let cy = height - 100.0;
+                                app.touch_move = Some((
+                                    ((x - cx) / 48.0).clamp(-1.0, 1.0),
+                                    ((y - cy) / 48.0).clamp(-1.0, 1.0),
+                                ));
+                                app.apply_held_movement();
+                            } else if y > height - 160.0 && x > width - 140.0 {
+                                if let Some(play) = play.as_ref() {
+                                    play.set_jump_held(true);
+                                }
+                            } else if app.right_drag
+                                || touch.phase == winit::event::TouchPhase::Moved
+                            {
+                                let dx = x - app.cursor.0;
+                                let dy = y - app.cursor.1;
+                                app.yaw -= dx * 0.005;
+                                app.pitch = (app.pitch - dy * 0.004).clamp(-1.15, 0.45);
+                            }
+                            app.cursor = (x, y);
+                            app.right_drag = true;
+                        }
+                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                            app.touch_move = None;
+                            app.right_drag = false;
+                            if let Some(play) = play.as_ref() {
+                                play.set_jump_held(false);
+                            }
+                            app.apply_held_movement();
+                        }
+                    }
+                }
                 WindowEvent::MouseInput { state, button, .. } => match button {
                     MouseButton::Left if state == ElementState::Pressed => {
-                        if play.is_some() && menu_button_contains(app.cursor.0, app.cursor.1) {
+                        if play.is_some()
+                            && menu_button_contains_inset(
+                                app.cursor.0,
+                                app.cursor.1,
+                                app.safe_inset,
+                            )
+                        {
                             app.menu_open = !app.menu_open;
                             app.list_scroll = 0;
+                            app.audio.play(SoundId::UiClick);
+                        } else if play.is_some()
+                            && chat_button_contains(app.cursor.0, app.cursor.1, app.safe_inset)
+                        {
+                            app.chat_open = !app.chat_open;
+                        } else if app.menu_open {
+                            if let Some(tab) =
+                                menu_tab_at(app.cursor.0, app.cursor.1, app.safe_inset)
+                            {
+                                app.menu_tab = tab;
+                            } else if app.menu_tab == MenuTab::Settings {
+                                app.quality = app.quality.next();
+                                app.fps_cap = next_fps_cap(app.fps_cap);
+                            }
                         }
                     }
                     MouseButton::Right => {
@@ -1324,22 +1451,73 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                         KeyEvent {
                             physical_key: PhysicalKey::Code(code),
                             state,
+                            text,
                             ..
                         },
                     ..
                 } => {
                     match state {
                         ElementState::Pressed => {
-                            app.held_keys.insert(code);
-                            match code {
-                                KeyCode::Escape => elwt.exit(),
-                                KeyCode::ArrowLeft => app.yaw += 0.05,
-                                KeyCode::ArrowRight => app.yaw -= 0.05,
-                                KeyCode::ArrowUp => app.pitch = (app.pitch + 0.04).clamp(-1.4, 1.4),
-                                KeyCode::ArrowDown => {
-                                    app.pitch = (app.pitch - 0.04).clamp(-1.4, 1.4)
+                            if app.chat_open {
+                                match code {
+                                    KeyCode::Escape => app.chat_open = false,
+                                    KeyCode::Enter => {
+                                        if let Some(play) = play.as_ref() {
+                                            if !app.chat_draft.trim().is_empty() {
+                                                play.queue_chat(app.chat_draft.clone());
+                                            }
+                                        }
+                                        app.chat_draft.clear();
+                                        app.chat_open = false;
+                                    }
+                                    KeyCode::Backspace => {
+                                        app.chat_draft.pop();
+                                    }
+                                    _ => {
+                                        if let Some(text) = text {
+                                            for ch in text.chars() {
+                                                if !ch.is_control() && app.chat_draft.len() < 200 {
+                                                    app.chat_draft.push(ch);
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                _ => {}
+                            } else {
+                                app.held_keys.insert(code);
+                                match code {
+                                    KeyCode::Escape => {
+                                        if play.is_some() {
+                                            app.menu_open = !app.menu_open;
+                                        } else {
+                                            elwt.exit();
+                                        }
+                                    }
+                                    KeyCode::Slash => app.chat_open = true,
+                                    KeyCode::KeyL => {
+                                        if let Some(play) = play.as_ref() {
+                                            play.request_leave();
+                                        }
+                                        elwt.exit();
+                                    }
+                                    KeyCode::KeyR => {
+                                        if let Some(play) = play.as_ref() {
+                                            play.request_reset();
+                                        }
+                                    }
+                                    KeyCode::Space => {
+                                        app.audio.play(SoundId::Jump);
+                                    }
+                                    KeyCode::ArrowLeft => app.yaw += 0.05,
+                                    KeyCode::ArrowRight => app.yaw -= 0.05,
+                                    KeyCode::ArrowUp => {
+                                        app.pitch = (app.pitch + 0.04).clamp(-1.4, 1.4)
+                                    }
+                                    KeyCode::ArrowDown => {
+                                        app.pitch = (app.pitch - 0.04).clamp(-1.4, 1.4)
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         ElementState::Released => {
@@ -1361,7 +1539,17 @@ fn run_window(title: &str, play: Option<Arc<PlayBridge>>) {
                 }
                 _ => {}
             },
-            Event::AboutToWait => window.request_redraw(),
+            Event::AboutToWait => {
+                app.ensure_audio_device();
+                let size = window.inner_size();
+                if size.width > 0 && size.height > 0 && size != app.size {
+                    app.resize(size);
+                }
+                if play.as_ref().is_some_and(|bridge| bridge.leave_requested()) {
+                    elwt.exit();
+                }
+                window.request_redraw();
+            }
             _ => {}
         })
         .expect("run");

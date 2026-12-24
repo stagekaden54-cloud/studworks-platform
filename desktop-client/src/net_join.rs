@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use studworks_net_proto::{ClientMessage, ClientPlatform, ClientView, WireEnvelope};
 use studworks_net_transport::{connect, send_client, FrameReader};
-use studworks_rendering::{run_windowed_play, PlayBridge, PlayCharacter, PlayRosterEntry};
+use studworks_rendering::{
+    run_windowed_play, HudPlatformBadge, PlayBridge, PlayCharacter, PlayRosterEntry,
+};
 
 fn required_join_token() -> String {
     std::env::var("STUDWORKS_JOIN_TOKEN")
@@ -31,7 +33,11 @@ fn roster_from_view(view: &ClientView) -> Vec<PlayRosterEntry> {
         .iter()
         .map(|entry| PlayRosterEntry {
             username: entry.username.clone(),
-            show_windows_badge: entry.platform == ClientPlatform::Windows,
+            badge: match entry.platform {
+                ClientPlatform::Windows => HudPlatformBadge::Windows,
+                ClientPlatform::Ios => HudPlatformBadge::Ios,
+                _ => HudPlatformBadge::None,
+            },
         })
         .collect()
 }
@@ -115,6 +121,7 @@ async fn run_network_session(
                         }
                         play.set_characters(characters_from_view(&view));
                         play.set_roster(roster_from_view(&view));
+                        play.set_chat(view.chat.clone());
                         if view.local_character().is_some() {
                             play.set_status("Playing");
                         }
@@ -131,6 +138,26 @@ async fn run_network_session(
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(16)) => {
+                if play.leave_requested() {
+                    break;
+                }
+                if play.take_reset()
+                    && send_client(&mut send, ClientMessage::ResetCharacter)
+                        .await
+                        .is_err()
+                {
+                    play.set_status("Reset send failed");
+                    break;
+                }
+                if let Some(text) = play.take_chat() {
+                    if send_client(&mut send, ClientMessage::Chat { text })
+                        .await
+                        .is_err()
+                    {
+                        play.set_status("Chat send failed");
+                        break;
+                    }
+                }
                 if last_input.elapsed() >= Duration::from_millis(50) {
                     let controls = play.take_controls();
                     if send_client(

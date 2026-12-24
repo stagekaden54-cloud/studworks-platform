@@ -67,6 +67,9 @@ pub struct Player {
     team: Option<TeamId>,
     respawn_transform: Option<Transform>,
     status: PlayerStatus,
+    health: f32,
+    shirt: [u8; 3],
+    pants: [u8; 3],
 }
 
 impl Player {
@@ -83,6 +86,9 @@ impl Player {
             team: None,
             respawn_transform: None,
             status: PlayerStatus::Connected,
+            health: 1.0,
+            shirt: [13, 105, 172],
+            pants: [164, 189, 71],
         })
     }
 
@@ -125,6 +131,34 @@ impl Player {
     pub fn begin_disconnect(&mut self) {
         self.status = PlayerStatus::Disconnecting;
         self.character = None;
+    }
+
+    /// Health in 0.0..=1.0. The server owns this value.
+    pub fn health(&self) -> f32 {
+        self.health
+    }
+
+    /// Apply server-authoritative damage or healing.
+    pub fn set_health(&mut self, health: f32) {
+        if health.is_finite() {
+            self.health = health.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Classic shirt color.
+    pub fn shirt(&self) -> [u8; 3] {
+        self.shirt
+    }
+
+    /// Classic pants color.
+    pub fn pants(&self) -> [u8; 3] {
+        self.pants
+    }
+
+    /// Set Classic clothing colors.
+    pub fn set_clothing(&mut self, shirt: [u8; 3], pants: [u8; 3]) {
+        self.shirt = shirt;
+        self.pants = pants;
     }
 }
 
@@ -216,4 +250,27 @@ fn valid_username(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_players_start_at_full_health() {
+        let player = Player::new(PlayerId::new(1).unwrap(), "Ada").unwrap();
+        assert_eq!(player.health(), 1.0);
+        assert_eq!(player.shirt(), [13, 105, 172]);
+    }
+
+    #[test]
+    fn health_is_clamped_and_server_owned() {
+        let mut player = Player::new(PlayerId::new(1).unwrap(), "Ada").unwrap();
+        player.set_health(0.4);
+        assert!((player.health() - 0.4).abs() < f32::EPSILON);
+        player.set_health(8.0);
+        assert_eq!(player.health(), 1.0);
+        player.set_health(f32::NAN);
+        assert_eq!(player.health(), 1.0);
+    }
 }

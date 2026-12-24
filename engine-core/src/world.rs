@@ -23,14 +23,14 @@ pub enum WorldError {
     EntityCapacityExceeded,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Slot {
     generation: u32,
     part: Option<Part>,
     transform: Transform,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct World {
     slots: Vec<Slot>,
     free_slots: Vec<u32>,
@@ -126,6 +126,13 @@ impl World {
 
     pub fn part_count(&self) -> usize {
         self.part_count
+    }
+
+    /// Find the first live part with this exact name.
+    pub fn find_by_name(&self, name: &str) -> Option<Entity> {
+        self.iter()
+            .find(|(_, part, _)| part.name() == name)
+            .map(|(entity, _, _)| entity)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (Entity, &Part, &Transform)> {

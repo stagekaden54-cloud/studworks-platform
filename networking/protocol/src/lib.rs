@@ -5,7 +5,7 @@ mod codec;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use studworks_engine_core::{Entity, Transform, World};
+use studworks_engine_core::{filter_chat, starter_place, Entity, Transform, World};
 use studworks_physics::PhysicsWorld;
 use studworks_player_system::{Player, PlayerDirectory, PlayerError, PlayerId};
 
@@ -14,6 +14,9 @@ pub use codec::{encode, try_decode, CodecError, WireEnvelope};
 pub const TICK_HZ: f32 = 20.0;
 pub const INTEREST_RADIUS: f32 = 120.0;
 pub const MAX_INPUTS_PER_SEC: u32 = 30;
+pub const MAX_CHAT_PER_SEC: u32 = 4;
+pub const MIN_PLAYERS: usize = 15;
+pub const MAX_PLAYERS: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -28,6 +31,10 @@ pub enum ClientMessage {
         move_z: f32,
         jump: bool,
     },
+    Chat {
+        text: String,
+    },
+    ResetCharacter,
     Leave,
 }
 
@@ -43,6 +50,7 @@ pub struct CharacterSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientPlatform {
     Windows,
+    Ios,
     Linux,
     MacOs,
 }
@@ -51,13 +59,16 @@ impl ClientPlatform {
     pub fn current() -> Self {
         match std::env::consts::OS {
             "windows" => Self::Windows,
+            "ios" => Self::Ios,
             "macos" => Self::MacOs,
             _ => Self::Linux,
         }
     }
 
+    /// Official clients compiled by this repository are Windows and iOS.
+    /// Linux and macOS remain accepted so existing session tests keep working.
     pub fn server_accepts(self) -> bool {
-        matches!(self, Self::Windows | Self::Linux | Self::MacOs)
+        matches!(self, Self::Windows | Self::Ios | Self::Linux | Self::MacOs)
     }
 }
 
@@ -107,6 +118,11 @@ pub enum ServerMessage {
         username: String,
         platform: ClientPlatform,
     },
+    ChatBroadcast {
+        player_id: PlayerId,
+        username: String,
+        text: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +132,7 @@ pub enum JoinRejectReason {
     DuplicatePlayer,
     Unauthorized,
     UnsupportedPlatform,
+    ServerFull,
 }
 
 impl From<PlayerError> for JoinRejectReason {
@@ -148,8 +165,10 @@ pub struct Session {
     inputs: HashMap<PlayerId, PlayerInput>,
     rates: HashMap<PlayerId, RateWindow>,
     platforms: HashMap<PlayerId, ClientPlatform>,
+    chat_rates: HashMap<PlayerId, RateWindow>,
     outbound: Vec<(Option<PlayerId>, ServerMessage)>,
     interest_radius: f32,
+    max_players: usize,
 }
 
 impl Default for Session {
@@ -161,15 +180,26 @@ impl Default for Session {
             inputs: HashMap::new(),
             rates: HashMap::new(),
             platforms: HashMap::new(),
+            chat_rates: HashMap::new(),
             outbound: Vec::new(),
             interest_radius: INTEREST_RADIUS,
+            max_players: MAX_PLAYERS,
         }
     }
 }
 
 impl Session {
     pub fn new() -> Self {
-        Self::default()
+        let mut session = Self::default();
+        let _ = starter_place().spawn_into(&mut session.world);
+        session
+    }
+
+    /// Create a session with a creator-selected player cap in 15..=100.
+    pub fn with_max_players(max_players: usize) -> Self {
+        let mut session = Self::new();
+        session.max_players = max_players.clamp(MIN_PLAYERS, MAX_PLAYERS);
+        session
     }
 
     pub fn world(&self) -> &World {
@@ -191,6 +221,8 @@ impl Session {
                 move_z,
                 jump,
             } => self.handle_input(from, move_x, move_z, jump),
+            ClientMessage::Chat { text } => self.handle_chat(from, text),
+            ClientMessage::ResetCharacter => self.handle_reset(from),
             ClientMessage::Leave => self.handle_leave(from),
         }
     }
@@ -200,7 +232,7 @@ impl Session {
             return;
         }
 
-        for window in self.rates.values_mut() {
+        for window in self.rates.values_mut().chain(self.chat_rates.values_mut()) {
             window.elapsed += dt;
             if window.elapsed >= 1.0 {
                 window.elapsed = 0.0;
@@ -291,7 +323,9 @@ impl Session {
             let dx = pos[0] - origin[0];
             let dy = pos[1] - origin[1];
             let dz = pos[2] - origin[2];
-            if dx * dx + dy * dy + dz * dz <= radius_sq {
+            if dx * dx + dy * dy + dz * dz <= radius_sq
+                && self.physics.has_line_of_sight(pos, origin)
+            {
                 self.push(Some(observer), msg.clone());
             }
         }
@@ -303,6 +337,16 @@ impl Session {
                 Some(from),
                 ServerMessage::JoinRejected {
                     reason: JoinRejectReason::UnsupportedPlatform,
+                },
+            );
+            return;
+        }
+
+        if self.players.len() >= self.max_players {
+            self.push(
+                Some(from),
+                ServerMessage::JoinRejected {
+                    reason: JoinRejectReason::ServerFull,
                 },
             );
             return;
@@ -329,6 +373,7 @@ impl Session {
 
         self.inputs.insert(from, PlayerInput::default());
         self.rates.insert(from, RateWindow::default());
+        self.chat_rates.insert(from, RateWindow::default());
         self.platforms.insert(from, platform);
         self.push(Some(from), ServerMessage::JoinAccepted { player_id: from });
         self.push(
@@ -454,6 +499,49 @@ impl Session {
         );
     }
 
+    fn handle_chat(&mut self, from: PlayerId, text: String) {
+        let Some(player) = self.players.get(from) else {
+            return;
+        };
+        let username = player.username().to_owned();
+        let window = self.chat_rates.entry(from).or_default();
+        if window.count >= MAX_CHAT_PER_SEC {
+            return;
+        }
+        window.count += 1;
+        let Some(filtered) = filter_chat(&text) else {
+            return;
+        };
+        self.push(
+            None,
+            ServerMessage::ChatBroadcast {
+                player_id: from,
+                username,
+                text: filtered,
+            },
+        );
+    }
+
+    fn handle_reset(&mut self, from: PlayerId) {
+        if self.players.get(from).is_none() {
+            return;
+        }
+        if let Some(player) = self.players.get(from) {
+            if let Some(entity) = player.character() {
+                self.players.despawn_character(&mut self.world, from);
+                self.physics.remove_character(from);
+                self.push(
+                    None,
+                    ServerMessage::CharacterDespawned {
+                        player_id: from,
+                        entity,
+                    },
+                );
+            }
+        }
+        self.handle_request_character(from);
+    }
+
     fn handle_leave(&mut self, from: PlayerId) {
         if let Some(player) = self.players.get(from) {
             if let Some(entity) = player.character() {
@@ -471,6 +559,7 @@ impl Session {
 
         self.inputs.remove(&from);
         self.rates.remove(&from);
+        self.chat_rates.remove(&from);
         self.platforms.remove(&from);
         self.physics.remove_character(from);
 
@@ -493,6 +582,7 @@ pub struct ClientView {
     pub join_rejected: Option<JoinRejectReason>,
     pub parts: HashMap<Entity, VisibleCharacter>,
     pub roster: Vec<RosterEntry>,
+    pub chat: Vec<String>,
 }
 
 impl ClientView {
@@ -566,6 +656,12 @@ impl ClientView {
                     });
                 }
                 self.roster.sort_by(|a, b| a.username.cmp(&b.username));
+            }
+            ServerMessage::ChatBroadcast { username, text, .. } => {
+                self.chat.push(format!("{username}: {text}"));
+                if self.chat.len() > 40 {
+                    self.chat.remove(0);
+                }
             }
         }
     }
@@ -887,5 +983,90 @@ mod tests {
         }
         assert_eq!(first_view.roster.len(), 1);
         assert_eq!(first_view.roster[0].username, "Ada");
+    }
+
+    #[test]
+    fn chat_is_filtered_and_replicated() {
+        let mut session = Session::new();
+        let local = id(1);
+        let mut view = ClientView::default();
+        session.handle(local, join("Local", ClientPlatform::Windows));
+        session.handle(
+            local,
+            ClientMessage::Chat {
+                text: "hello damn".into(),
+            },
+        );
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(local) {
+                view.apply(&message);
+            }
+        }
+        assert_eq!(view.chat, vec!["Local: hello ####".to_string()]);
+    }
+
+    #[test]
+    fn ios_platform_is_accepted() {
+        let mut session = Session::new();
+        session.handle(id(3), join("Phone", ClientPlatform::Ios));
+        let accepted = session
+            .drain_outbound()
+            .into_iter()
+            .any(|(_, message)| matches!(message, ServerMessage::JoinAccepted { .. }));
+        assert!(accepted);
+    }
+
+    #[test]
+    fn reset_character_returns_the_player_to_spawn() {
+        let mut session = Session::new();
+        let local = id(1);
+        session.handle(local, join("Local", ClientPlatform::Windows));
+        session.handle(local, ClientMessage::RequestCharacter);
+        session.handle(
+            local,
+            ClientMessage::Input {
+                move_x: 1.0,
+                move_z: 0.0,
+                jump: false,
+            },
+        );
+        for _ in 0..20 {
+            session.tick(0.05);
+        }
+        let moved = session
+            .players()
+            .get(local)
+            .and_then(|player| player.character())
+            .and_then(|entity| session.world().transform(entity).copied())
+            .unwrap();
+        session.handle(local, ClientMessage::ResetCharacter);
+        let reset = session
+            .players()
+            .get(local)
+            .and_then(|player| player.character())
+            .and_then(|entity| session.world().transform(entity).copied())
+            .unwrap();
+        assert!(moved.position[0] > reset.position[0] + 0.4);
+    }
+
+    #[test]
+    fn full_session_rejects_the_next_join() {
+        let mut session = Session::with_max_players(15);
+        for index in 1..=15 {
+            session.handle(
+                id(index),
+                join(&format!("P{index:02}xx"), ClientPlatform::Windows),
+            );
+        }
+        session.handle(id(16), join("Overflow", ClientPlatform::Ios));
+        let rejected = session.drain_outbound().into_iter().any(|(_, message)| {
+            matches!(
+                message,
+                ServerMessage::JoinRejected {
+                    reason: JoinRejectReason::ServerFull
+                }
+            )
+        });
+        assert!(rejected);
     }
 }

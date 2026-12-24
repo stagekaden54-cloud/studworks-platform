@@ -71,3 +71,34 @@ jobs:
             target/x86_64-pc-windows-msvc/release/studWorks.exe
             target/x86_64-pc-windows-msvc/release/studWorksServer.exe
           if-no-files-found: error
+
+  ios-client:
+    name: Build iOS player client
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Build iOS simulator client
+        run: cargo build --release --target aarch64-apple-ios-sim -p studworks-ios-client --bin StudworksPlayer
+
+      - name: Build iOS device client
+        run: cargo build --release --target aarch64-apple-ios -p studworks-ios-client --bin StudworksPlayer
+
+      - name: Verify iOS client outputs
+        run: |
+          test -f target/aarch64-apple-ios-sim/release/StudworksPlayer
+          test -f target/aarch64-apple-ios/release/StudworksPlayer
+          ls -lh target/aarch64-apple-ios-sim/release/StudworksPlayer target/aarch64-apple-ios/release/StudworksPlayer
+
+      - name: Upload iOS client binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: Studworks-iOS
+          path: |
+            target/aarch64-apple-ios-sim/release/StudworksPlayer
+            target/aarch64-apple-ios/release/StudworksPlayer
+          if-no-files-found: error
