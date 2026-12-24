@@ -8,8 +8,8 @@ Not affiliated with Roblox. This repository holds original Studworks code — ne
 
 | Folder | Responsibility |
 |---|---|
-| `desktop-client/` | Desktop application entry point, CLI, and client-side joining |
-| `rendering/` | wgpu renderer, meshes, HUD, shaders, and window loop |
+| `desktop-client/` | Desktop application entry point, CLI, windowed join, and client-side input |
+| `rendering/` | wgpu renderer, meshes, HUD, shaders, window loop, and networked play view |
 | `networking/protocol/` | Session protocol, messages, and in-process authority |
 | `networking/transport/` | QUIC transport and TLS configuration |
 | `engine-core/` | World, parts, and transforms |
@@ -27,7 +27,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p studworks-desktop-client -- --headless
 ```
 
-Launch the desktop client with no arguments for the windowed renderer:
+Launch the desktop client with no arguments for the local windowed demo:
 
 ```bash
 cargo run -p studworks-desktop-client
@@ -45,6 +45,8 @@ After setting the required environment variables in the server and client enviro
 cargo run -p studworks-game-server -- 0.0.0.0:7777
 cargo run -p studworks-desktop-client -- --join 127.0.0.1:7777 Player
 ```
+
+`--join` opens the windowed play client. WASD moves the local character, Space jumps, and the renderer draws server-authoritative character positions. Use `--join-smoke` for the short console handshake.
 
 Player IDs are assigned by the server for each connection; clients cannot choose another player's ID.
 

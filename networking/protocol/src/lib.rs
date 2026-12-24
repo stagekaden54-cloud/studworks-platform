@@ -315,6 +315,14 @@ impl Session {
         }
         window.count += 1;
 
+        // Keep a pending jump until the next tick. Clients send jump on the
+        // press edge, then immediately send later packets with jump=false.
+        let jump = jump
+            || self
+                .inputs
+                .get(&from)
+                .map(|input| input.jump)
+                .unwrap_or(false);
         self.inputs.insert(
             from,
             PlayerInput {
@@ -350,10 +358,18 @@ impl Session {
     }
 }
 
+/// One replicated character visible to a client.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VisibleCharacter {
+    pub player_id: PlayerId,
+    pub transform: Transform,
+}
+
 #[derive(Debug, Default)]
 pub struct ClientView {
     pub local_player: Option<PlayerId>,
-    pub parts: HashMap<Entity, (String, Transform)>,
+    pub join_rejected: Option<JoinRejectReason>,
+    pub parts: HashMap<Entity, VisibleCharacter>,
 }
 
 impl ClientView {
@@ -361,30 +377,67 @@ impl ClientView {
         match message {
             ServerMessage::JoinAccepted { player_id } => {
                 self.local_player = Some(*player_id);
+                self.join_rejected = None;
             }
-            ServerMessage::JoinRejected { .. } => {}
+            ServerMessage::JoinRejected { reason } => {
+                self.join_rejected = Some(*reason);
+            }
             ServerMessage::WorldSnapshot { characters } => {
                 for entry in characters {
-                    self.parts
-                        .insert(entry.entity, ("character".to_string(), entry.transform));
+                    self.parts.insert(
+                        entry.entity,
+                        VisibleCharacter {
+                            player_id: entry.player_id,
+                            transform: entry.transform,
+                        },
+                    );
                 }
             }
             ServerMessage::CharacterSpawned {
-                entity, transform, ..
+                player_id,
+                entity,
+                transform,
             } => {
-                self.parts
-                    .insert(*entity, ("character".to_string(), *transform));
+                self.parts.insert(
+                    *entity,
+                    VisibleCharacter {
+                        player_id: *player_id,
+                        transform: *transform,
+                    },
+                );
             }
             ServerMessage::CharacterDespawned { entity, .. } => {
                 self.parts.remove(entity);
             }
             ServerMessage::TransformUpdated { entity, transform } => {
                 if let Some(entry) = self.parts.get_mut(entity) {
-                    entry.1 = *transform;
+                    entry.transform = *transform;
                 }
             }
-            ServerMessage::PlayerLeft { .. } => {}
+            ServerMessage::PlayerLeft { player_id } => {
+                self.parts
+                    .retain(|_, character| character.player_id != *player_id);
+            }
         }
+    }
+
+    /// Characters currently known to this client, local player first.
+    pub fn characters(&self) -> Vec<VisibleCharacter> {
+        let mut characters: Vec<VisibleCharacter> = self.parts.values().cloned().collect();
+        characters.sort_by_key(|character| {
+            (
+                self.local_player != Some(character.player_id),
+                character.player_id,
+            )
+        });
+        characters
+    }
+
+    pub fn local_character(&self) -> Option<&VisibleCharacter> {
+        let local = self.local_player?;
+        self.parts
+            .values()
+            .find(|character| character.player_id == local)
     }
 }
 
@@ -450,5 +503,184 @@ mod tests {
             .into_iter()
             .any(|(_, msg)| matches!(msg, ServerMessage::WorldSnapshot { .. }));
         assert!(!has_snapshot);
+    }
+
+    #[test]
+    fn client_view_tracks_spawned_character_and_server_transform() {
+        let mut session = Session::new();
+        let local = id(1);
+        let mut view = ClientView::default();
+
+        session.handle(
+            local,
+            ClientMessage::Join {
+                username: "Local".into(),
+                join_token: "test-token".into(),
+            },
+        );
+        session.handle(local, ClientMessage::RequestCharacter);
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(local) {
+                view.apply(&message);
+            }
+        }
+
+        let spawned = view.local_character().expect("local character").transform;
+        session.handle(
+            local,
+            ClientMessage::Input {
+                move_x: 1.0,
+                move_z: 0.0,
+                jump: false,
+            },
+        );
+        for _ in 0..20 {
+            session.tick(0.05);
+        }
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(local) {
+                view.apply(&message);
+            }
+        }
+
+        let moved = view.local_character().expect("local character").transform;
+        assert!(
+            moved.position[0] > spawned.position[0] + 0.5,
+            "server-authoritative walk should move +X, spawned={} moved={}",
+            spawned.position[0],
+            moved.position[0]
+        );
+        assert_eq!(view.characters().len(), 1);
+    }
+
+    #[test]
+    fn client_view_tracks_server_jump() {
+        let mut session = Session::new();
+        let local = id(1);
+        let mut view = ClientView::default();
+
+        session.handle(
+            local,
+            ClientMessage::Join {
+                username: "Local".into(),
+                join_token: "test-token".into(),
+            },
+        );
+        session.handle(local, ClientMessage::RequestCharacter);
+        for _ in 0..30 {
+            session.tick(0.05);
+        }
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(local) {
+                view.apply(&message);
+            }
+        }
+
+        let grounded = view.local_character().expect("local character").transform;
+        session.handle(
+            local,
+            ClientMessage::Input {
+                move_x: 0.0,
+                move_z: 0.0,
+                jump: true,
+            },
+        );
+        let mut peak_y = grounded.position[1];
+        for _ in 0..12 {
+            session.tick(0.05);
+            for (target, message) in session.drain_outbound() {
+                if target.is_none() || target == Some(local) {
+                    view.apply(&message);
+                }
+            }
+            peak_y = peak_y.max(
+                view.local_character()
+                    .expect("local character")
+                    .transform
+                    .position[1],
+            );
+        }
+
+        assert!(
+            peak_y > grounded.position[1] + 0.4,
+            "server-authoritative jump should raise Y, grounded={} peak={}",
+            grounded.position[1],
+            peak_y
+        );
+    }
+
+    #[test]
+    fn jump_survives_a_later_input_before_the_next_tick() {
+        let mut session = Session::new();
+        let local = id(1);
+        let mut view = ClientView::default();
+
+        session.handle(
+            local,
+            ClientMessage::Join {
+                username: "Local".into(),
+                join_token: "test-token".into(),
+            },
+        );
+        session.handle(local, ClientMessage::RequestCharacter);
+        for _ in 0..30 {
+            session.tick(0.05);
+        }
+        for (target, message) in session.drain_outbound() {
+            if target.is_none() || target == Some(local) {
+                view.apply(&message);
+            }
+        }
+
+        let grounded = view.local_character().expect("local character").transform;
+        session.handle(
+            local,
+            ClientMessage::Input {
+                move_x: 0.0,
+                move_z: 0.0,
+                jump: true,
+            },
+        );
+        session.handle(
+            local,
+            ClientMessage::Input {
+                move_x: 0.0,
+                move_z: 0.0,
+                jump: false,
+            },
+        );
+
+        let mut peak_y = grounded.position[1];
+        for _ in 0..12 {
+            session.tick(0.05);
+            for (target, message) in session.drain_outbound() {
+                if target.is_none() || target == Some(local) {
+                    view.apply(&message);
+                }
+            }
+            peak_y = peak_y.max(
+                view.local_character()
+                    .expect("local character")
+                    .transform
+                    .position[1],
+            );
+        }
+
+        assert!(
+            peak_y > grounded.position[1] + 0.4,
+            "jump press must survive a later packet in the same tick, grounded={} peak={}",
+            grounded.position[1],
+            peak_y
+        );
+    }
+
+    #[test]
+    fn client_view_records_join_rejection() {
+        let mut view = ClientView::default();
+        view.apply(&ServerMessage::JoinRejected {
+            reason: JoinRejectReason::Unauthorized,
+        });
+        assert_eq!(view.join_rejected, Some(JoinRejectReason::Unauthorized));
+        assert!(view.local_player.is_none());
     }
 }

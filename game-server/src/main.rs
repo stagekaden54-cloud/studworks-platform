@@ -136,65 +136,71 @@ async fn handle_connection(shared: Shared, connection: Connection) -> Result<(),
     let mut reader = FrameReader::new();
     let mut bound_player: Option<PlayerId> = None;
 
-    loop {
-        match reader.next_envelope(&mut recv).await? {
-            None => break,
-            Some(WireEnvelope::Server(_)) => continue,
-            Some(WireEnvelope::Client(msg)) => {
-                if bound_player.is_some() && matches!(&msg, ClientMessage::Join { .. }) {
-                    eprintln!("{remote}: duplicate Join rejected");
-                    break;
-                }
-
-                if bound_player.is_none() {
-                    let ClientMessage::Join { ref join_token, .. } = msg else {
-                        eprintln!("{remote}: message before authenticated Join ignored");
-                        continue;
-                    };
-                    let supplied = join_token.as_bytes();
-                    let expected = shared.join_token.as_slice();
-                    if supplied.len() != expected.len() || !bool::from(supplied.ct_eq(expected)) {
-                        let _ = tx.send(ServerMessage::JoinRejected {
-                            reason: JoinRejectReason::Unauthorized,
-                        });
+    let result = async {
+        loop {
+            match reader.next_envelope(&mut recv).await {
+                Err(error) => return Err(error),
+                Ok(None) => break,
+                Ok(Some(WireEnvelope::Server(_))) => continue,
+                Ok(Some(WireEnvelope::Client(msg))) => {
+                    if bound_player.is_some() && matches!(&msg, ClientMessage::Join { .. }) {
+                        eprintln!("{remote}: duplicate Join rejected");
                         break;
                     }
-                }
 
-                let player = bound_player.unwrap_or(assigned_player);
-                let is_join = matches!(&msg, ClientMessage::Join { .. });
-                let is_leave = matches!(&msg, ClientMessage::Leave);
-                let outbound = {
-                    let mut session = shared.session.lock().await;
-                    session.handle(player, msg);
-                    session.drain_outbound()
-                };
-
-                if is_join {
-                    let accepted = shared.session.lock().await.players().get(player).is_some();
-                    if accepted {
-                        bound_player = Some(player);
-                        if let Some(peer) = shared.peers.lock().await.get_mut(&conn_id) {
-                            peer.player = Some(player);
+                    if bound_player.is_none() {
+                        let ClientMessage::Join { ref join_token, .. } = msg else {
+                            eprintln!("{remote}: message before authenticated Join ignored");
+                            continue;
+                        };
+                        let supplied = join_token.as_bytes();
+                        let expected = shared.join_token.as_slice();
+                        if supplied.len() != expected.len() || !bool::from(supplied.ct_eq(expected))
+                        {
+                            let _ = tx.send(ServerMessage::JoinRejected {
+                                reason: JoinRejectReason::Unauthorized,
+                            });
+                            break;
                         }
-                    } else {
-                        let _ = tx.send(ServerMessage::JoinRejected {
-                            reason: JoinRejectReason::InvalidUsername,
-                        });
                     }
-                }
 
-                fanout(&shared, outbound).await;
+                    let player = bound_player.unwrap_or(assigned_player);
+                    let is_join = matches!(&msg, ClientMessage::Join { .. });
+                    let is_leave = matches!(&msg, ClientMessage::Leave);
+                    let outbound = {
+                        let mut session = shared.session.lock().await;
+                        session.handle(player, msg);
+                        session.drain_outbound()
+                    };
 
-                if is_leave {
-                    bound_player = None;
-                    if let Some(peer) = shared.peers.lock().await.get_mut(&conn_id) {
-                        peer.player = None;
+                    if is_join {
+                        let accepted = shared.session.lock().await.players().get(player).is_some();
+                        if accepted {
+                            bound_player = Some(player);
+                            if let Some(peer) = shared.peers.lock().await.get_mut(&conn_id) {
+                                peer.player = Some(player);
+                            }
+                        } else {
+                            let _ = tx.send(ServerMessage::JoinRejected {
+                                reason: JoinRejectReason::InvalidUsername,
+                            });
+                        }
+                    }
+
+                    fanout(&shared, outbound).await;
+
+                    if is_leave {
+                        bound_player = None;
+                        if let Some(peer) = shared.peers.lock().await.get_mut(&conn_id) {
+                            peer.player = None;
+                        }
                     }
                 }
             }
         }
+        Ok(())
     }
+    .await;
 
     shared.peers.lock().await.remove(&conn_id);
     if let Some(player) = bound_player {
@@ -208,5 +214,5 @@ async fn handle_connection(shared: Shared, connection: Connection) -> Result<(),
 
     writer.abort();
     println!("closed {remote}");
-    Ok(())
+    result
 }

@@ -1,6 +1,7 @@
-//! Minimal Roblox FileMesh loader (version 2.00 binary).
+//! Minimal version 2.00 binary mesh loader.
 //!
-//! Matches `Rendering/GfxBase/FileMeshData.cpp` / `MeshFileStructs.h`.
+//! Packed header: u16 size, u8 vertex stride, u8 face stride, u32 vertex count,
+//! and u32 face count, followed by vertex and face records.
 
 use std::fs;
 use std::path::Path;
@@ -42,7 +43,7 @@ fn parse_mesh_v2(data: &[u8]) -> Result<LoadedMesh, String> {
         .ok_or_else(|| "missing version newline".to_string())?;
     let mut off = nl + 1;
 
-    // FileMeshHeader (packed):
+    // Packed mesh header:
     // u16 cbSize, u8 cbVerticesStride, u8 cbFaceStride, u32 num_vertices, u32 num_faces
     if off + 12 > data.len() {
         return Err("truncated header".into());

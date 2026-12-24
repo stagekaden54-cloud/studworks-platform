@@ -10,7 +10,9 @@ Run these commands in a private working directory on a machine with OpenSSL:
 openssl req -x509 -newkey rsa:3072 -keyout server-key.pem -out server-cert.pem -days 365 -nodes \
   -subj "/CN=localhost" \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-  -addext "basicConstraints=critical,CA:TRUE"
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=digitalSignature,keyEncipherment" \
+  -addext "extendedKeyUsage=serverAuth"
 
 openssl x509 -in server-cert.pem -outform DER -out server-cert.der
 openssl pkcs8 -topk8 -nocrypt -in server-key.pem -outform DER -out server-key.der
