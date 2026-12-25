@@ -1,15 +1,27 @@
 #include "studworks/assets.hpp"
 #include "studworks/audio.hpp"
 #include "studworks/core.hpp"
+#include "studworks/game_net.hpp"
 #include "studworks/http.hpp"
 #include "studworks/physics.hpp"
 #include "studworks/platform.hpp"
 #include "studworks/protocol.hpp"
 #include "studworks/renderer.hpp"
+#include "studworks/scripting.hpp"
+#include "studworks/tls.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#include <stdlib.h>
+#endif
 
 namespace {
 
@@ -20,6 +32,14 @@ void expect(bool condition, const char* message) {
         std::cerr << "FAIL: " << message << "\n";
         ++failures;
     }
+}
+
+void set_env(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
 }
 
 }  // namespace
@@ -185,6 +205,100 @@ int main() {
     expect(std::fabs(stick_x) < 1e-5f && stick_z < -0.9f, "touch stick maps up to forward");
     touch_stick_vector(4, 3, 72, stick_x, stick_z);
     expect(stick_x == 0 && stick_z == 0, "touch stick deadzone ignores small motion");
+
+    const std::vector<std::uint8_t> webp = {82,  73,  70,  70,  28, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 15, 0,
+                                           0,   0,   47,  1,   64, 0, 0, 7, 16, 253, 143, 254, 7,  34, 162, 255, 1, 0};
+    ImageAsset webp_image;
+    expect(import_image_bytes(webp, webp_image, asset_error), "webp import");
+    expect(webp_image.format == ImageFormat::WebP && webp_image.width == 2 && webp_image.height == 2, "webp size");
+
+    ScriptRuntime runtime;
+    ScriptError script_error;
+    expect(runtime.create(RuntimeConfig{}, script_error), "luau runtime creates");
+    World script_world;
+    script_world.spawn_part(Part("Spawn", true), Transform::at(1, 2, 3));
+    expect(runtime.bind_world(&script_world, ScriptPermissions{}, script_error), "luau binds read-only world");
+    ExecutionOutput output;
+    expect(runtime.execute("basic", "print('Studworks Luau ready')", output, script_error), "luau print executes");
+    expect(!output.logs.empty() && output.logs[0].find("Studworks Luau ready") != std::string::npos, "luau print captured");
+    expect(!runtime.execute("syntax", "local =", output, script_error), "luau syntax error");
+    expect(runtime.execute("read", "local part = workspace:GetPart(1)\nprint(part:Name())", output, script_error),
+           "luau reads part");
+    expect(!output.logs.empty() && output.logs[0].find("Spawn") != std::string::npos, "luau part name");
+    expect(!runtime.execute("denied", "workspace:GetPart(1):SetAnchored(false)", output, script_error),
+           "luau write denied by default");
+
+    ScriptRuntime writer;
+    expect(writer.create(RuntimeConfig{}, script_error), "luau writer creates");
+    ScriptPermissions write_perms;
+    write_perms.can_read_world = true;
+    write_perms.can_create_parts = true;
+    write_perms.can_modify_parts = true;
+    write_perms.max_created_parts = 2;
+    expect(writer.bind_world(&script_world, write_perms, script_error), "luau binds writable world");
+    expect(writer.execute("write", "workspace:GetPart(1):SetPosition(4, 5, 6)\nworkspace:CreatePart('Crate', true)", output,
+                          script_error),
+           "luau queues mutations");
+    expect(script_world.part_count() == 1, "luau mutations wait for host apply");
+    expect(writer.apply_pending(script_error), "luau applies queued commands");
+    expect(script_world.part_count() == 2, "luau create part applied");
+    const Transform* moved = script_world.transform(*script_world.find_by_name("Spawn"));
+    expect(moved && moved->position[0] == 4.0f && moved->position[1] == 5.0f, "luau set position applied");
+
+    RuntimeConfig tight;
+    tight.max_interrupts_per_execution = 50;
+    ScriptRuntime limited;
+    expect(limited.create(tight, script_error), "luau limited runtime");
+    expect(!limited.execute("loop", "while true do end", output, script_error), "luau runaway loop stopped");
+    RuntimeConfig chatty;
+    chatty.max_memory_bytes = 256 * 1024;
+    chatty.max_interrupts_per_execution = 100000;
+    ScriptRuntime noisy;
+    expect(noisy.create(chatty, script_error), "luau output-capped runtime");
+    expect(!noisy.execute("spam", "local s = string.rep('x', 256)\nfor i = 1, 2000 do print(s) end", output, script_error),
+           "luau print output is capped");
+
+    const auto temp = std::filesystem::temp_directory_path();
+    const std::string cert_path = (temp / "studworks-test-cert.pem").string();
+    const std::string key_path = (temp / "studworks-test-key.pem").string();
+    std::string tls_error;
+    expect(tls_write_localhost_identity(cert_path, key_path, tls_error), "localhost TLS identity writes");
+    set_env("STUDWORKS_JOIN_TOKEN", "0123456789abcdef0123456789abcdef");
+    set_env("STUDWORKS_TLS_CERT_PEM", cert_path);
+    set_env("STUDWORKS_TLS_KEY_PEM", key_path);
+    set_env("STUDWORKS_TLS_CA_PEM", cert_path);
+    set_env("STUDWORKS_TLS_SERVER_NAME", "localhost");
+    GameServer server;
+    expect(server.start("127.0.0.1", 0, tls_error), "tls game server starts");
+    GameClient client;
+    bool joined = false;
+    for (int attempt = 0; attempt < 20 && !joined; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::string join_error;
+        joined = client.connect_to("127.0.0.1", server.bound_port(), "TlsPlayer", "0123456789abcdef0123456789abcdef",
+                                   join_error);
+    }
+    expect(joined, "tls client joins");
+    ClientView net_view;
+    std::string net_status;
+    for (int i = 0; i < 40 && !net_view.local_character(); ++i) {
+        ClientMessage move;
+        move.kind = ClientMessage::Kind::Input;
+        move.move_x = 1;
+        client.send(move);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        client.poll(net_view, net_status);
+    }
+    expect(net_view.local_character() != nullptr, "tls session spawns character");
+    client.close();
+    server.stop();
+    std::filesystem::remove(cert_path);
+    std::filesystem::remove(key_path);
+
+    AudioEngine device_audio = AudioEngine::with_device();
+#ifdef __APPLE__
+    expect(device_audio.has_device(), "apple audio device opens");
+#endif
 
     if (failures == 0) {
         std::cout << "all tests passed\n";
