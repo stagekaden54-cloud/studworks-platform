@@ -5,12 +5,12 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string>
 
 namespace studworks {
 namespace {
 
-const char* kSkyVert = R"(#version 330 core
-layout(location=0) in vec3 p;
+const char* kSkyVert = R"(layout(location=0) in vec3 p;
 uniform mat4 view_proj;
 out vec3 v_dir;
 void main(){
@@ -20,8 +20,7 @@ void main(){
 }
 )";
 
-const char* kSkyFrag = R"(#version 330 core
-in vec3 v_dir;
+const char* kSkyFrag = R"(in vec3 v_dir;
 out vec4 color;
 float hash21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
@@ -38,8 +37,7 @@ void main(){
 }
 )";
 
-const char* kGroundVert = R"(#version 330 core
-layout(location=0) in vec3 p;
+const char* kGroundVert = R"(layout(location=0) in vec3 p;
 layout(location=1) in vec2 uv;
 uniform mat4 view_proj;
 out vec2 v_uv;
@@ -49,8 +47,7 @@ void main(){
 }
 )";
 
-const char* kGroundFrag = R"(#version 330 core
-in vec2 v_uv;
+const char* kGroundFrag = R"(in vec2 v_uv;
 out vec4 color;
 void main(){
   vec2 cell = fract(v_uv);
@@ -71,8 +68,7 @@ void main(){
 }
 )";
 
-const char* kLitVert = R"(#version 330 core
-layout(location=0) in vec3 p;
+const char* kLitVert = R"(layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
 uniform mat4 view_proj;
 uniform mat4 model;
@@ -83,8 +79,7 @@ void main(){
 }
 )";
 
-const char* kLitFrag = R"(#version 330 core
-in vec3 v_n;
+const char* kLitFrag = R"(in vec3 v_n;
 uniform vec4 color;
 uniform vec3 light_dir;
 out vec4 frag;
@@ -99,7 +94,9 @@ void main(){
 
 unsigned compile_shader(GLenum type, const char* source, std::string& error) {
     const GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
+    const std::string wrapped = gl_shader_source(source);
+    const char* compiled = wrapped.c_str();
+    glShaderSource(shader, 1, &compiled, nullptr);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -315,23 +312,10 @@ bool Renderer::init(const std::string& content_dir, std::string& error) {
 void Renderer::resize(int width, int height) {
     width_ = std::max(width, 1);
     height_ = std::max(height, 1);
+    gl_capture_default_framebuffer();
+    gl_bind_default_framebuffer();
+    gl_bind_default_renderbuffer();
     glViewport(0, 0, width_, height_);
-    if (fbo_) {
-        glDeleteFramebuffers(1, &fbo_);
-        glDeleteTextures(1, &color_tex_);
-        glDeleteRenderbuffers(1, &depth_rb_);
-    }
-    glGenFramebuffers(1, &fbo_);
-    glGenTextures(1, &color_tex_);
-    glBindTexture(GL_TEXTURE_2D, color_tex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width_, height_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glGenRenderbuffers(1, &depth_rb_);
-    glBindRenderbuffer(GL_RENDERBUFFER, depth_rb_);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width_, height_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_tex_, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth_rb_);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void Renderer::draw_lit(const GpuMesh& mesh, const Mat4& model, const float color[4], const Mat4& view_proj) {
@@ -347,7 +331,9 @@ void Renderer::draw_lit(const GpuMesh& mesh, const Mat4& model, const float colo
 
 void Renderer::draw(const std::vector<DrawCharacter>& characters, float yaw, float pitch, float distance, float dt,
                     const HudFrame& hud) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl_capture_default_framebuffer();
+    gl_bind_default_framebuffer();
+    gl_bind_default_renderbuffer();
     glViewport(0, 0, width_, height_);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
@@ -442,6 +428,8 @@ void Renderer::draw(const std::vector<DrawCharacter>& characters, float yaw, flo
     }
 
     hud_.draw(static_cast<float>(width_), static_cast<float>(height_), hud);
+    gl_bind_default_framebuffer();
+    gl_bind_default_renderbuffer();
 }
 
 void Renderer::shutdown() {

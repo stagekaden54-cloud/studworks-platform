@@ -59,9 +59,6 @@ private:
     QualityPreset quality_ = QualityPreset::High;
     int width_ = 1280;
     int height_ = 720;
-    unsigned fbo_ = 0;
-    unsigned color_tex_ = 0;
-    unsigned depth_rb_ = 0;
     std::unordered_map<std::uint64_t, BodyAnim> anims_;
     std::vector<SceneryInstance> scenery_;
 };

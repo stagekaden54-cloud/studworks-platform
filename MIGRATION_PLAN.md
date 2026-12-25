@@ -22,7 +22,7 @@ The repository is a Rust Cargo workspace. There is no existing CMake, SDL2, Open
 | Desktop client | `studWorks.exe` | Replace with `Studworks.exe` |
 | Game server | `studWorksServer.exe` | Replace with `StudworksServer.exe` so the C++ client still has a matching authoritative server |
 | Studio | headless Starter Place + windowed view | Port headless listing; full editor remains incomplete |
-| iOS | Rust `StudworksPlayer` | Out of this Windows C++ deliverable; Rust iOS sources remain until a later client port |
+| iOS | Rust `StudworksPlayer` | Replaced by the C++ `Studworks.app` client using SDL2 and OpenGL ES 3.0 |
 | Windows CI | Cargo MSVC `studWorks.exe` | Replace with CMake Release `Studworks.exe` |
 
 ## Existing bugs and incomplete work

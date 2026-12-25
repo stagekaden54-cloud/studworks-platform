@@ -26,4 +26,9 @@ private:
     int timeout_ms_ = 8000;
 };
 
+#ifdef __APPLE__
+HttpResponse apple_http_request(const std::string& method, const std::string& url, const std::string& body,
+                                const std::string& content_type, int timeout_ms);
+#endif
+
 }  // namespace studworks

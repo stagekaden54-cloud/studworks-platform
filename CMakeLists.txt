@@ -5,6 +5,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(STUDWORKS_IOS TRUE)
+endif()
+
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
@@ -14,9 +18,23 @@ endif()
 
 if(APPLE)
     list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew" "/usr/local")
+    enable_language(OBJCXX)
 endif()
 
-find_package(SDL2 REQUIRED)
+if(STUDWORKS_IOS)
+    include(FetchContent)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(sdl2
+        URL https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
+        URL_HASH SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
+    )
+    FetchContent_MakeAvailable(sdl2)
+else()
+    find_package(SDL2 REQUIRED)
+endif()
 
 set(STUDWORKS_ENGINE_SOURCES
     src/core/core.cpp
@@ -38,35 +56,91 @@ set(STUDWORKS_ENGINE_SOURCES
     src/application/app.cpp
 )
 
+if(APPLE)
+    list(APPEND STUDWORKS_ENGINE_SOURCES
+        src/networking/http_apple.mm
+        src/platform/ios_support.mm
+    )
+endif()
+
 add_library(studworks_engine STATIC ${STUDWORKS_ENGINE_SOURCES})
 target_include_directories(studworks_engine PUBLIC include)
-target_include_directories(studworks_engine PRIVATE ${SDL2_INCLUDE_DIRS})
-if(TARGET SDL2::SDL2)
+if(STUDWORKS_IOS)
+    target_compile_definitions(studworks_engine PUBLIC STUDWORKS_GLES=1)
+    target_include_directories(studworks_engine PUBLIC ${sdl2_SOURCE_DIR}/include)
+    target_link_libraries(studworks_engine PUBLIC SDL2::SDL2-static)
+    set_source_files_properties(src/networking/http_apple.mm src/platform/ios_support.mm PROPERTIES
+        COMPILE_FLAGS "-fobjc-arc")
+elseif(TARGET SDL2::SDL2)
     target_link_libraries(studworks_engine PUBLIC SDL2::SDL2)
 else()
     target_include_directories(studworks_engine PUBLIC ${SDL2_INCLUDE_DIRS})
     target_link_libraries(studworks_engine PUBLIC ${SDL2_LIBRARIES})
 endif()
+if(NOT STUDWORKS_IOS AND NOT TARGET SDL2::SDL2)
+    target_include_directories(studworks_engine PRIVATE ${SDL2_INCLUDE_DIRS})
+endif()
 
 if(WIN32)
     target_link_libraries(studworks_engine PUBLIC opengl32 winhttp wininet ws2_32)
     target_compile_definitions(studworks_engine PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+elseif(STUDWORKS_IOS)
+    target_link_libraries(studworks_engine PUBLIC
+        "-framework OpenGLES"
+        "-framework UIKit"
+        "-framework Foundation"
+        "-framework QuartzCore"
+        "-framework CoreGraphics"
+        "-framework CoreAudio"
+        "-framework AudioToolbox"
+        "-framework AVFoundation"
+        "-framework GameController"
+        "-framework CoreMotion"
+        "-framework Metal"
+    )
 elseif(APPLE)
-    target_link_libraries(studworks_engine PUBLIC "-framework OpenGL" "-framework Cocoa")
+    target_link_libraries(studworks_engine PUBLIC "-framework OpenGL" "-framework Cocoa" "-framework Foundation")
+    set_source_files_properties(src/networking/http_apple.mm src/platform/ios_support.mm PROPERTIES
+        COMPILE_FLAGS "-fobjc-arc")
 else()
     target_link_libraries(studworks_engine PUBLIC GL dl pthread)
 endif()
 
-add_executable(Studworks src/application/main.cpp)
+if(STUDWORKS_IOS)
+    add_executable(Studworks src/application/main.cpp ios/scene.mm)
+    set_source_files_properties(ios/scene.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+else()
+    add_executable(Studworks src/application/main.cpp)
+endif()
 target_link_libraries(Studworks PRIVATE studworks_engine)
 set_target_properties(Studworks PROPERTIES OUTPUT_NAME Studworks)
 
-add_executable(StudworksServer src/application/server_main.cpp)
-target_link_libraries(StudworksServer PRIVATE studworks_engine)
-set_target_properties(StudworksServer PROPERTIES OUTPUT_NAME StudworksServer)
+if(STUDWORKS_IOS)
+    if(TARGET SDL2::SDL2main)
+        target_link_libraries(Studworks PRIVATE SDL2::SDL2main)
+    endif()
+    set_target_properties(Studworks PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.studworks.Player
+        MACOSX_BUNDLE_BUNDLE_NAME Studworks
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/ios/Info.plist
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.studworks.Player
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+        XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "15.0"
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
+    )
+endif()
 
-add_executable(studworks_tests tests/tests.cpp)
-target_link_libraries(studworks_tests PRIVATE studworks_engine)
+if(NOT STUDWORKS_IOS)
+    add_executable(StudworksServer src/application/server_main.cpp)
+    target_link_libraries(StudworksServer PRIVATE studworks_engine)
+    set_target_properties(StudworksServer PROPERTIES OUTPUT_NAME StudworksServer)
+
+    add_executable(studworks_tests tests/tests.cpp)
+    target_link_libraries(studworks_tests PRIVATE studworks_engine)
+endif()
 
 if(WIN32)
     if(MSVC)
@@ -99,6 +173,8 @@ if(WIN32)
     endif()
 endif()
 
-enable_testing()
-add_test(NAME studworks_tests COMMAND studworks_tests)
-add_test(NAME studworks_headless COMMAND Studworks --headless)
+if(NOT STUDWORKS_IOS)
+    enable_testing()
+    add_test(NAME studworks_tests COMMAND studworks_tests)
+    add_test(NAME studworks_headless COMMAND Studworks --headless)
+endif()

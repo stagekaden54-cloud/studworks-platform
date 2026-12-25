@@ -62,6 +62,13 @@ GLenum (*glCheckFramebufferStatus)(GLenum) = nullptr;
 void (*glDeleteFramebuffers)(GLsizei, const GLuint*) = nullptr;
 void (*glDeleteRenderbuffers)(GLsizei, const GLuint*) = nullptr;
 GLenum (*glGetError)() = nullptr;
+void (*glGetIntegerv)(GLenum, GLint*) = nullptr;
+void (*glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*) = nullptr;
+
+namespace {
+unsigned default_framebuffer = 0;
+unsigned default_renderbuffer = 0;
+}
 
 namespace {
 const char* missing = nullptr;
@@ -123,9 +130,51 @@ bool load_gl(GlGetProc get_proc) {
     LOAD(glDeleteFramebuffers);
     LOAD(glDeleteRenderbuffers);
     LOAD(glGetError);
-    return missing == nullptr;
+    LOAD(glGetIntegerv);
+    LOAD(glReadPixels);
+    if (missing != nullptr) {
+        return false;
+    }
+    GLint bound = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    default_framebuffer = bound > 0 ? static_cast<unsigned>(bound) : 0;
+    GLint renderbuffer = 0;
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
+    default_renderbuffer = renderbuffer > 0 ? static_cast<unsigned>(renderbuffer) : 0;
+    return true;
+}
+
+unsigned gl_default_framebuffer() { return default_framebuffer; }
+
+void gl_capture_default_framebuffer() {
+    GLint bound = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    if (bound >= 0) {
+        default_framebuffer = static_cast<unsigned>(bound);
+    }
+    GLint renderbuffer = 0;
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
+    if (renderbuffer > 0) {
+        default_renderbuffer = static_cast<unsigned>(renderbuffer);
+    }
+}
+
+void gl_bind_default_framebuffer() { glBindFramebuffer(GL_FRAMEBUFFER, default_framebuffer); }
+
+void gl_bind_default_renderbuffer() {
+    if (default_renderbuffer != 0) {
+        glBindRenderbuffer(GL_RENDERBUFFER, default_renderbuffer);
+    }
 }
 
 const char* gl_error_string() { return missing ? missing : ""; }
+
+std::string gl_shader_source(const char* body) {
+#ifdef STUDWORKS_GLES
+    return std::string("#version 300 es\nprecision highp float;\nprecision highp int;\n") + body;
+#else
+    return std::string("#version 330 core\n") + body;
+#endif
+}
 
 }  // namespace studworks

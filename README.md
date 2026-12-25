@@ -6,7 +6,7 @@ The Studworks Engine is a copyrighted proprietary C++ engine. All rights reserve
 
 ## C++ engine
 
-Studworks is now developed as a native C++ application. Rust is no longer the primary language. The unused Rust desktop, server, studio, scripting, and asset-pipeline crates have been removed. The remaining Rust crates exist only for the legacy iOS client until that client is ported to C++.
+Studworks is now developed as a native C++ application. Rust is no longer the primary language. The unused Rust desktop, server, studio, scripting, and asset-pipeline crates have been removed. The iOS player client is now a C++ SDL2 and OpenGL ES application. Remaining Rust crates are legacy and are not required to build the Windows or iOS clients.
 
 ### Architecture
 
@@ -429,7 +429,7 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 - [ ] **TLS for C++ game sockets:** the C++ server currently uses TCP plus the shared join token. The previous QUIC/TLS transport is not part of the C++ build.
 - [ ] **C++ Luau runtime and permission-checked workspace bindings.**
 - [ ] **WebP decode.**
-- [ ] **iOS C++ client.** The legacy Rust iOS client remains in the tree.
+- [x] **iOS C++ client.** `Studworks.app` builds for the iOS simulator and device with SDL2, OpenGL ES 3.0, touch movement, camera look, jump, safe-area HUD, and the C++ TCP session protocol.
 - [ ] **Full Studworks Studio editor.**
 - [ ] **Platform website and production backend.**
 - [ ] **Production account system and signed launch tickets.**
@@ -445,6 +445,7 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 - `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after server-authoritative movement.
 - A MinGW Windows x64 cross-build produced `Studworks.exe` and `StudworksServer.exe`.
 - GitHub Actions `windows-latest` built `Studworks.exe`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
+- The iOS simulator C++ client launched on iPhone 27.2 and rendered the local play scene, HUD, and touch controls.
 - Windows 7 was not tested.
 
 ### Update policy

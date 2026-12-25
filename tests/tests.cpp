@@ -3,6 +3,7 @@
 #include "studworks/core.hpp"
 #include "studworks/http.hpp"
 #include "studworks/physics.hpp"
+#include "studworks/platform.hpp"
 #include "studworks/protocol.hpp"
 #include "studworks/renderer.hpp"
 
@@ -178,6 +179,12 @@ int main() {
     LoadedMesh cube = unit_cube();
     expect(cube.vertices.size() == 36 && cube.indices.size() == 36, "unit cube geometry");
     expect(menu_button_contains(38, 38), "menu button hit");
+    float stick_x = 0;
+    float stick_z = 0;
+    touch_stick_vector(0, -72, 72, stick_x, stick_z);
+    expect(std::fabs(stick_x) < 1e-5f && stick_z < -0.9f, "touch stick maps up to forward");
+    touch_stick_vector(4, 3, 72, stick_x, stick_z);
+    expect(stick_x == 0 && stick_z == 0, "touch stick deadzone ignores small motion");
 
     if (failures == 0) {
         std::cout << "all tests passed\n";

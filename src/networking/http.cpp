@@ -1,5 +1,6 @@
 #include "studworks/http.hpp"
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -10,7 +11,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #pragma comment(lib, "winhttp.lib")
-#else
+#elif !defined(__APPLE__)
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -128,7 +129,7 @@ HttpResponse winhttp_request(const std::string& method, const UrlParts& parts, c
     return response;
 }
 
-#else
+#elif !defined(__APPLE__)
 HttpResponse posix_request(const std::string& method, const UrlParts& parts, const std::string& body,
                            const std::string& content_type) {
     HttpResponse response;
@@ -220,6 +221,8 @@ HttpResponse HttpClient::request(const std::string& method, const std::string& u
         }
     }
     return response;
+#elif defined(__APPLE__)
+    return apple_http_request(method, url, body, content_type, timeout_ms_);
 #else
     (void)timeout_ms_;
     return posix_request(method, parts, body, content_type);

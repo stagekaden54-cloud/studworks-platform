@@ -15,10 +15,19 @@ namespace {
 constexpr float kMenuX = 16.0f;
 constexpr float kMenuY = 16.0f;
 constexpr float kMenuSize = 44.0f;
+float g_safe_left = 0;
+float g_safe_top = 0;
+float g_safe_right = 0;
+float g_safe_bottom = 0;
+float g_ui_scale = 1.0f;
+
+float ui(float value) { return value * g_ui_scale; }
+float menu_x() { return ui(kMenuX) + g_safe_left; }
+float menu_y() { return ui(kMenuY) + g_safe_top; }
+float menu_size() { return ui(kMenuSize); }
 constexpr const char* kFontChars = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz./:#>-";
 
-const char* kUiVert = R"(#version 330 core
-layout(location=0) in vec2 pos;
+const char* kUiVert = R"(layout(location=0) in vec2 pos;
 layout(location=1) in vec2 uv;
 uniform mat4 view_proj;
 uniform vec4 uv_rect;
@@ -29,8 +38,7 @@ void main(){
 }
 )";
 
-const char* kUiFrag = R"(#version 330 core
-in vec2 v_uv;
+const char* kUiFrag = R"(in vec2 v_uv;
 uniform sampler2D tex;
 uniform vec4 tint;
 out vec4 color;
@@ -43,7 +51,9 @@ void main(){
 
 unsigned compile(GLenum type, const char* source, std::string& error) {
     const GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
+    const std::string wrapped = gl_shader_source(source);
+    const char* compiled = wrapped.c_str();
+    glShaderSource(shader, 1, &compiled, nullptr);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -135,39 +145,49 @@ void glyph_bits(char ch, unsigned char out[7]) {
 
 }  // namespace
 
+void hud_set_safe_area(float left, float top, float right, float bottom) {
+    g_safe_left = left;
+    g_safe_top = top;
+    g_safe_right = right;
+    g_safe_bottom = bottom;
+}
+
+void hud_set_scale(float scale) { g_ui_scale = scale > 0.1f ? scale : 1.0f; }
+
 bool menu_button_contains(float x, float y) {
-    const float dx = x - (kMenuX + kMenuSize * 0.5f);
-    const float dy = y - (kMenuY + kMenuSize * 0.5f);
-    return dx * dx + dy * dy <= (kMenuSize * 0.5f) * (kMenuSize * 0.5f);
+    const float dx = x - (menu_x() + menu_size() * 0.5f);
+    const float dy = y - (menu_y() + menu_size() * 0.5f);
+    return dx * dx + dy * dy <= (menu_size() * 0.5f) * (menu_size() * 0.5f);
 }
 
 bool chat_button_contains(float x, float y) {
-    return x >= kMenuX + kMenuSize + 4.0f && x <= kMenuX + kMenuSize + 32.0f && y >= kMenuY && y <= kMenuY + kMenuSize;
+    return x >= menu_x() + menu_size() + ui(4.0f) && x <= menu_x() + menu_size() + ui(32.0f) && y >= menu_y() &&
+           y <= menu_y() + menu_size();
 }
 
 MenuTab menu_tab_at(float x, float y) {
-    const float panel_y = kMenuY + kMenuSize + 8.0f;
-    if (y < panel_y || y > panel_y + 28.0f || x < kMenuX || x > kMenuX + 280.0f) {
+    const float panel_y = menu_y() + menu_size() + ui(8.0f);
+    if (y < panel_y || y > panel_y + ui(28.0f) || x < menu_x() || x > menu_x() + ui(280.0f)) {
         return MenuTab::Players;
     }
-    const float local = x - kMenuX;
-    if (local < 90.0f) {
+    const float local = x - menu_x();
+    if (local < ui(90.0f)) {
         return MenuTab::Players;
     }
-    if (local < 180.0f) {
+    if (local < ui(180.0f)) {
         return MenuTab::Settings;
     }
     return MenuTab::Controls;
 }
 
 bool settings_quality_contains(float x, float y) {
-    const float panel_y = kMenuY + kMenuSize + 8.0f;
-    return x >= kMenuX && x <= kMenuX + 280.0f && y >= panel_y + 36.0f && y <= panel_y + 64.0f;
+    const float panel_y = menu_y() + menu_size() + ui(8.0f);
+    return x >= menu_x() && x <= menu_x() + ui(280.0f) && y >= panel_y + ui(36.0f) && y <= panel_y + ui(64.0f);
 }
 
 bool settings_fps_contains(float x, float y) {
-    const float panel_y = kMenuY + kMenuSize + 8.0f;
-    return x >= kMenuX && x <= kMenuX + 280.0f && y >= panel_y + 64.0f && y <= panel_y + 92.0f;
+    const float panel_y = menu_y() + menu_size() + ui(8.0f);
+    return x >= menu_x() && x <= menu_x() + ui(280.0f) && y >= panel_y + ui(64.0f) && y <= panel_y + ui(92.0f);
 }
 
 unsigned Hud::upload_rgba(int w, int h, const unsigned char* pixels) {
@@ -335,33 +355,38 @@ void Hud::draw(float screen_w, float screen_h, const HudFrame& frame) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     const float white[4] = {1, 1, 1, 1};
     const float uv[4] = {0, 0, 1, 1};
-    const float bar_w = 220.0f;
-    const float bar_h = 22.0f;
-    const float x0 = frame.show_menu ? kMenuX + kMenuSize + 12.0f : 16.0f;
-    const float y0 = 16.0f;
-    draw_sprite(health_left_, x0, y0, 12, bar_h, screen_w, screen_h, white, uv);
-    draw_sprite(health_center_, x0 + 12, y0, bar_w - 24, bar_h, screen_w, screen_h, white, uv);
-    draw_sprite(health_right_, x0 + bar_w - 12, y0, 12, bar_h, screen_w, screen_h, white, uv);
+    const float bar_w = ui(220.0f);
+    const float bar_h = ui(22.0f);
+    const float x0 = frame.show_menu ? menu_x() + menu_size() + ui(12.0f) : ui(16.0f) + g_safe_left;
+    const float y0 = menu_y();
+    draw_sprite(health_left_, x0, y0, ui(12), bar_h, screen_w, screen_h, white, uv);
+    draw_sprite(health_center_, x0 + ui(12), y0, bar_w - ui(24), bar_h, screen_w, screen_h, white, uv);
+    draw_sprite(health_right_, x0 + bar_w - ui(12), y0, ui(12), bar_h, screen_w, screen_h, white, uv);
     const float health = clampf(frame.health, 0.0f, 1.0f);
     const float fill[4] = {1.0f - health * 0.2f, 0.25f + health * 0.75f, 0.2f, 0.95f};
     if (health > 0.01f) {
-        draw_sprite(white_, x0 + 3, y0 + 3, (bar_w - 6) * health, bar_h - 6, screen_w, screen_h, fill, uv);
+        draw_sprite(white_, x0 + ui(3), y0 + ui(3), (bar_w - ui(6)) * health, bar_h - ui(6), screen_w, screen_h, fill, uv);
     }
-    draw_sprite(backpack_, screen_w - 64, screen_h - 64, 48, 48, screen_w, screen_h, white, uv);
+    const float backpack_y =
+        frame.touch_controls ? screen_h - g_safe_bottom - ui(220.0f) : screen_h - g_safe_bottom - ui(64.0f);
+    draw_sprite(backpack_, screen_w - g_safe_right - ui(64.0f), backpack_y, ui(48), ui(48), screen_w, screen_h, white, uv);
     if (frame.show_menu) {
         const float circle_tint[4] = {0, 0, 0, 1};
-        draw_sprite(circle_, kMenuX, kMenuY, kMenuSize, kMenuSize, screen_w, screen_h, circle_tint, uv);
-        draw_text("S", kMenuX + 14.5f, kMenuY + 11.5f, 3.0f, screen_w, screen_h);
-        draw_text("/", kMenuX + kMenuSize + 10.0f, kMenuY + 12.0f, 2.4f, screen_w, screen_h);
+        draw_sprite(circle_, menu_x(), menu_y(), menu_size(), menu_size(), screen_w, screen_h, circle_tint, uv);
+        draw_text("S", menu_x() + ui(14.5f), menu_y() + ui(11.5f), 3.0f * g_ui_scale, screen_w, screen_h);
+        draw_text("/", menu_x() + menu_size() + ui(10.0f), menu_y() + ui(12.0f), 2.4f * g_ui_scale, screen_w, screen_h);
         if (frame.menu_open) {
             const float panel[4] = {0.07f, 0.07f, 0.07f, 0.86f};
-            draw_sprite(white_, kMenuX, kMenuY + kMenuSize + 8.0f, 280, 180, screen_w, screen_h, panel, uv);
-            draw_text("Players  Settings  Controls", kMenuX + 12, kMenuY + kMenuSize + 18, 1.6f, screen_w, screen_h);
+            draw_sprite(white_, menu_x(), menu_y() + menu_size() + ui(8.0f), ui(280), ui(180), screen_w, screen_h, panel,
+                        uv);
+            draw_text("Players  Settings  Controls", menu_x() + ui(12), menu_y() + menu_size() + ui(18), 1.6f * g_ui_scale,
+                      screen_w, screen_h);
             if (frame.menu_tab == MenuTab::Players) {
                 if (!frame.roster || frame.roster->empty()) {
-                    draw_text("Waiting", kMenuX + 12, kMenuY + kMenuSize + 48, 2.0f, screen_w, screen_h);
+                    draw_text("Waiting", menu_x() + ui(12), menu_y() + menu_size() + ui(48), 2.0f * g_ui_scale, screen_w,
+                              screen_h);
                 } else {
-                    float y = kMenuY + kMenuSize + 48;
+                    float y = menu_y() + menu_size() + ui(48);
                     for (const HudRosterRow& row : *frame.roster) {
                         std::string line = row.username;
                         if (row.badge == HudPlatformBadge::Windows) {
@@ -369,35 +394,52 @@ void Hud::draw(float screen_w, float screen_h, const HudFrame& frame) {
                         } else if (row.badge == HudPlatformBadge::Ios) {
                             line += " iOS";
                         }
-                        draw_text(line, kMenuX + 12, y, 2.0f, screen_w, screen_h);
-                        y += 22;
+                        draw_text(line, menu_x() + ui(12), y, 2.0f * g_ui_scale, screen_w, screen_h);
+                        y += ui(22);
                     }
                 }
             } else if (frame.menu_tab == MenuTab::Settings) {
-                draw_text(std::string("Quality ") + frame.quality_label, kMenuX + 12, kMenuY + kMenuSize + 48, 2.0f,
+                draw_text(std::string("Quality ") + frame.quality_label, menu_x() + ui(12),
+                          menu_y() + menu_size() + ui(48), 2.0f * g_ui_scale, screen_w, screen_h);
+                draw_text("FPS " + std::to_string(frame.fps_cap), menu_x() + ui(12), menu_y() + menu_size() + ui(76),
+                          2.0f * g_ui_scale, screen_w, screen_h);
+                draw_text("Leave L  Reset R", menu_x() + ui(12), menu_y() + menu_size() + ui(104), 2.0f * g_ui_scale,
                           screen_w, screen_h);
-                draw_text("FPS " + std::to_string(frame.fps_cap), kMenuX + 12, kMenuY + kMenuSize + 76, 2.0f, screen_w,
-                          screen_h);
-                draw_text("Leave L  Reset R", kMenuX + 12, kMenuY + kMenuSize + 104, 2.0f, screen_w, screen_h);
             } else {
-                draw_text("WASD Space RMB wheel", kMenuX + 12, kMenuY + kMenuSize + 48, 2.0f, screen_w, screen_h);
+                const char* controls = frame.touch_controls ? "Stick look jump tap" : "WASD Space RMB wheel";
+                draw_text(controls, menu_x() + ui(12), menu_y() + menu_size() + ui(48), 2.0f * g_ui_scale, screen_w,
+                          screen_h);
             }
         }
         if (frame.chat_open) {
-            const float chat_y = screen_h - 180.0f;
+            const float chat_y = screen_h - g_safe_bottom - ui(180.0f);
             const float panel[4] = {0.07f, 0.07f, 0.07f, 0.85f};
-            draw_sprite(white_, kMenuX, chat_y, 360, 150, screen_w, screen_h, panel, uv);
+            draw_sprite(white_, menu_x(), chat_y, ui(360), ui(150), screen_w, screen_h, panel, uv);
             if (frame.chat_lines) {
-                float y = chat_y + 8;
+                float y = chat_y + ui(8);
                 const auto& lines = *frame.chat_lines;
                 const std::size_t start = lines.size() > 5 ? lines.size() - 5 : 0;
                 for (std::size_t i = start; i < lines.size(); ++i) {
-                    draw_text(lines[i], kMenuX + 8, y, 1.6f, screen_w, screen_h);
-                    y += 20;
+                    draw_text(lines[i], menu_x() + ui(8), y, 1.6f * g_ui_scale, screen_w, screen_h);
+                    y += ui(20);
                 }
             }
-            draw_text(std::string("> ") + frame.chat_draft, kMenuX + 8, chat_y + 120, 1.6f, screen_w, screen_h);
+            draw_text(std::string("> ") + frame.chat_draft, menu_x() + ui(8), chat_y + ui(120), 1.6f * g_ui_scale,
+                      screen_w, screen_h);
         }
+    }
+    if (frame.touch_controls) {
+        const float stick_tint[4] = {0.05f, 0.05f, 0.05f, 0.45f};
+        const float knob_tint[4] = {0.92f, 0.92f, 0.92f, 0.8f};
+        const float jump_tint[4] = {frame.jump_down ? 0.95f : 0.15f, frame.jump_down ? 0.82f : 0.18f, 0.22f, 0.72f};
+        draw_sprite(circle_, frame.stick_cx - frame.stick_radius, frame.stick_cy - frame.stick_radius,
+                    frame.stick_radius * 2.0f, frame.stick_radius * 2.0f, screen_w, screen_h, stick_tint, uv);
+        const float knob = frame.stick_radius * 0.46f;
+        draw_sprite(circle_, frame.stick_knob_x - knob, frame.stick_knob_y - knob, knob * 2.0f, knob * 2.0f, screen_w,
+                    screen_h, knob_tint, uv);
+        draw_sprite(circle_, frame.jump_cx - frame.jump_radius, frame.jump_cy - frame.jump_radius,
+                    frame.jump_radius * 2.0f, frame.jump_radius * 2.0f, screen_w, screen_h, jump_tint, uv);
+        draw_text("JMP", frame.jump_cx - ui(16.0f), frame.jump_cy - ui(8.0f), 2.0f * g_ui_scale, screen_w, screen_h);
     }
     glEnable(GL_DEPTH_TEST);
 }
