@@ -75,7 +75,7 @@ int run_play_loop(bool networked, GameClient* client, Session* local_session, Pl
     }
     AudioEngine audio = AudioEngine::with_device();
     if (!audio.has_device()) {
-        std::cerr << "FMOD: " << audio.last_error() << "\n";
+        std::cerr << "audio: " << audio.last_error() << "\n";
         audio = AudioEngine::silent();
     } else {
         audio.play_music();

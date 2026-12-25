@@ -6,7 +6,7 @@ The Studworks Engine is a copyrighted proprietary C++ engine. All rights reserve
 
 ## C++ engine
 
-Studworks is now developed as a native C++ application. Rust is no longer the primary language. The unused Rust desktop, server, studio, scripting, and asset-pipeline crates have been removed. The iOS player client is now a C++ SDL2 and OpenGL ES application. Remaining Rust crates are legacy and are not required to build the Windows or iOS clients.
+Studworks is now developed as a native C++ application. The legacy Rust workspace has been removed. The iOS player client is a C++ SDL2 and OpenGL ES application.
 
 ### Architecture
 
@@ -16,12 +16,13 @@ Studworks is now developed as a native C++ application. Rust is no longer the pr
 | Physics | `src/physics` | Character motion, ground, scenery collision, line of sight |
 | Player | `src/player` | Player identity, health, spawn lifecycle |
 | Protocol | `src/protocol` | Session authority, interest, rate limits, JSON frames |
+| Scripting | `src/scripting` | Sandboxed Luau runtime and permission-checked workspace commands |
 | Rendering | `src/rendering` | OpenGL 3.3 renderer, HUD, camera |
 | Platform | `src/platform` | SDL2 window, events, fullscreen, focus |
 | Input | `src/input` | SDL2 keyboard and mouse state |
-| Audio | `src/audio` | FMOD Core playback, generated SFX, music, volume |
-| Networking | `src/networking` | WinHTTP/WinINet HTTP client and game sockets |
-| Resources | `src/resources` | Mesh, OBJ, image, and glTF import |
+| Audio | `src/audio` | FMOD Core playback, Apple Core Audio fallback, generated SFX, music, volume |
+| Networking | `src/networking` | HTTP client and TLS game sockets |
+| Resources | `src/resources` | Mesh, OBJ, image, WebP, and glTF import |
 | Application | `src/application` | `Studworks.exe` and `StudworksServer.exe` |
 
 ### Dependencies
@@ -30,6 +31,10 @@ Studworks is now developed as a native C++ application. Rust is no longer the pr
 - SDL2 for windowing and input
 - OpenGL 3.3 through a Studworks function loader
 - FMOD Core, loaded at runtime from the official FMOD Engine SDK (`fmod.dll`)
+- Core Audio on Apple platforms when the FMOD runtime is not present
+- mbedTLS 3.6 for TLS game sockets
+- Luau 0.751 for the sandboxed C++ script host
+- libwebp 1.6 for WebP decode
 - WinHTTP for HTTP/HTTPS, with WinINet as a GET fallback
 - stb_image for PNG and JPEG decode
 
@@ -60,7 +65,7 @@ StudworksServer.exe 0.0.0.0:7777
 Studworks.exe --join 127.0.0.1:7777 Player
 ```
 
-`STUDWORKS_JOIN_TOKEN` must be set for networked join. Place `fmod.dll` next to `Studworks.exe` for audio.
+`STUDWORKS_JOIN_TOKEN` must be set for networked join. The server also needs `STUDWORKS_TLS_CERT_PEM` and `STUDWORKS_TLS_KEY_PEM`. The client needs `STUDWORKS_TLS_CA_PEM` or `STUDWORKS_TLS_SERVER_CERT_PEM`, and `STUDWORKS_TLS_SERVER_NAME`. Place `fmod.dll` next to `Studworks.exe` for FMOD audio. Apple clients can play generated sounds through Core Audio when FMOD is absent.
 
 ### Windows compatibility
 
@@ -72,7 +77,7 @@ The renderer creates an OpenGL 3.3 core context through SDL2, compiles GLSL shad
 
 ### Networking
 
-This repository does not contain the platform HTTP backend, so the client does not invent account or catalog endpoints. `HttpClient` can issue HTTP and HTTPS requests with timeouts when a real URL is supplied. Game sessions use the existing join-token authority model over length-prefixed JSON frames. The previous QUIC/bincode transport belonged to the Rust server and is not part of the C++ build.
+This repository does not contain the platform HTTP backend, so the client does not invent account or catalog endpoints. `HttpClient` can issue HTTP and HTTPS requests with timeouts when a real URL is supplied. Game sessions use the join-token authority model over TLS and length-prefixed JSON frames. Certificate or hostname mismatches fail closed.
 
 ### Status
 
@@ -416,20 +421,19 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 - [x] FMOD Core integration for generated jump, footstep, UI, and looping music, with volume, mute, and shutdown.
 - [x] WinHTTP client with HTTPS URL parsing, timeouts, and WinINet GET fallback.
 - [x] Original content assets remain in `content/`.
-- [x] OBJ, PNG, JPEG, mesh v2, and bounded glTF/GLB import with script rejection.
+- [x] OBJ, PNG, JPEG, WebP, mesh v2, and bounded glTF/GLB import with script rejection.
+- [x] TLS for C++ game sockets, with certificate and hostname verification.
+- [x] C++ Luau runtime and permission-checked workspace bindings.
 - [x] Studio headless Starter Place listing.
 - [x] GitHub Actions C++ test job and Windows Release job configured to upload `Studworks.exe`.
 
 ### Implemented but not fully verified on Windows hardware
 - [ ] **Windows windowed play on a real Windows desktop:** `Studworks.exe` was cross-compiled locally and the Windows CI job is configured, but this agent host is macOS. Windowed OpenGL startup was verified on macOS.
-- [ ] **FMOD audible playback:** the FMOD loader and generated sounds are implemented. This host did not have the official FMOD runtime, so device playback fell back to the silent mixer.
+- [ ] **FMOD audible playback:** the FMOD loader and generated sounds are implemented. Windows still needs the official FMOD runtime for device playback. Apple builds can open Core Audio when FMOD is absent.
 - [x] **MSVC Release CI artifact:** GitHub Actions built `Studworks.exe` on `windows-latest`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
 
 ### Present but still incomplete
-- [ ] **TLS for C++ game sockets:** the C++ server currently uses TCP plus the shared join token. The previous QUIC/TLS transport is not part of the C++ build.
-- [ ] **C++ Luau runtime and permission-checked workspace bindings.**
-- [ ] **WebP decode.**
-- [x] **iOS C++ client.** `Studworks.app` builds for the iOS simulator and device with SDL2, OpenGL ES 3.0, touch movement, camera look, jump, safe-area HUD, and the C++ TCP session protocol.
+- [x] **iOS C++ client.** `Studworks.app` builds for the iOS simulator and device with SDL2, OpenGL ES 3.0, touch movement, camera look, jump, safe-area HUD, and the C++ TLS session protocol.
 - [ ] **Full Studworks Studio editor.**
 - [ ] **Platform website and production backend.**
 - [ ] **Production account system and signed launch tickets.**
@@ -438,11 +442,11 @@ This section tracks the C++ engine rewrite. A checked item means the correspondi
 
 ### Verification record
 - macOS CMake Release build produced `Studworks` and `StudworksServer`.
-- `studworks_tests` passed, covering core, physics, protocol, assets, silent audio, URL rejection, camera helpers, and HUD hit testing.
+- `studworks_tests` passed, covering core, physics, protocol, assets, WebP decode, Luau sandbox limits, TLS join, silent audio, URL rejection, camera helpers, and HUD hit testing.
 - `Studworks --headless` and `Studworks --studio-headless` completed.
-- The macOS windowed client stayed running after SDL/OpenGL startup and reported the missing FMOD runtime.
+- The macOS windowed client stayed running after SDL/OpenGL startup.
 - `Studworks --http-get http://example.com` returned HTTP 200 on the development host. That request used the POSIX development HTTP path, not WinHTTP.
-- `Studworks --join-smoke` connected to `StudworksServer`, spawned a character, and reported `Playing` after server-authoritative movement.
+- `Studworks --join-smoke` connected to `StudworksServer` over TLS, spawned a character, and reported `Playing` after server-authoritative movement.
 - A MinGW Windows x64 cross-build produced `Studworks.exe` and `StudworksServer.exe`.
 - GitHub Actions `windows-latest` built `Studworks.exe`, ran `studworks_tests` and `--headless`, and uploaded the Windows artifact.
 - The iOS simulator C++ client launched on iPhone 27.2 and rendered the local play scene, HUD, and touch controls.

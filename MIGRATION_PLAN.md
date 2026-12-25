@@ -12,13 +12,13 @@ The repository is a Rust Cargo workspace. There is no existing CMake, SDL2, Open
 | Physics | `physics`: Rapier3D capsules, ground, scenery colliders, LOS, Classic hitboxes | Replace Rapier with a C++ character/AABB solver that keeps the same speeds, gravity, ground, scenery, LOS, and hitbox tests |
 | Players | `player-system`: identity, health, clothing, spawn/despawn | Port to `src/player` |
 | Session protocol | `networking/protocol`: join, input, chat, reset, interest, rate limits, snapshots | Port message semantics to `src/protocol` |
-| Transport | `networking/transport`: QUIC + rustls, bincode frames | Replace with TLS TCP + length-prefixed JSON. QUIC/bincode cannot be spoken from the required C++ stack without adding a QUIC library |
+| Transport | `networking/transport`: QUIC + rustls, bincode frames | Replaced with TLS TCP + length-prefixed JSON through mbedTLS |
 | HTTP backend | Blueprint only. No HTTP client, no implemented `/api` routes | Add WinHTTP/WinINet client. Do not invent endpoints |
 | Rendering | `rendering`: wgpu, WGSL sky/ground/lit/UI, Classic body, HUD | Replace with OpenGL 3.3 + a Studworks function loader |
 | Window/input | winit | Replace with SDL2 |
 | Audio | Kira generated jump/footstep/UI tones | Replace with FMOD Core, same generated tones and volume/mute rules |
-| Assets | GLB/glTF, OBJ, PNG, JPEG, WebP budgets | Port OBJ/image/mesh validation; GLB import uses a bounded parser |
-| Scripting | mlua/Luau sandbox and command queue | Port a C++ Luau host only if the Luau sources can be built; otherwise keep the command-queue contract and mark the VM incomplete |
+| Assets | GLB/glTF, OBJ, PNG, JPEG, WebP budgets | Port OBJ/image/mesh validation, including WebP decode; GLB import uses a bounded parser |
+| Scripting | mlua/Luau sandbox and command queue | Ported to a C++ Luau host with permission-checked workspace commands |
 | Desktop client | `studWorks.exe` | Replace with `Studworks.exe` |
 | Game server | `studWorksServer.exe` | Replace with `StudworksServer.exe` so the C++ client still has a matching authoritative server |
 | Studio | headless Starter Place + windowed view | Port headless listing; full editor remains incomplete |
@@ -29,7 +29,7 @@ The repository is a Rust Cargo workspace. There is no existing CMake, SDL2, Open
 
 - Production accounts, launch tickets, website, and Axum backend are not in this repository.
 - Studio ribbon/panels are incomplete.
-- iOS audio is a silent mixer.
+- iOS audio uses Core Audio when the FMOD runtime is absent.
 - Shared join token is an interim access gate, not account authentication.
 - Rapier is a Rust-only dependency and cannot remain in a C++-only Windows build.
 - wgpu/WGSL must be replaced because graphics must be OpenGL only.

@@ -25,7 +25,7 @@ public:
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    bool has_device() const { return system_ != nullptr; }
+    bool has_device() const { return system_ != nullptr || apple_device_ != nullptr; }
     const std::string& last_error() const { return last_error_; }
     MixVolumes volumes() const { return volumes_; }
     void set_volumes(MixVolumes volumes);
@@ -52,6 +52,7 @@ private:
     void* sounds_[3] = {nullptr, nullptr, nullptr};
     void* music_ = nullptr;
     void* music_channel_ = nullptr;
+    void* apple_device_ = nullptr;
     std::string last_error_;
     std::string cache_dir_;
 };

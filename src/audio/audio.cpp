@@ -15,6 +15,10 @@
 #include <dlfcn.h>
 #endif
 
+#ifdef __APPLE__
+#include "studworks/audio_apple.hpp"
+#endif
+
 namespace studworks {
 namespace {
 
@@ -110,8 +114,21 @@ AudioEngine AudioEngine::with_device() {
     AudioEngine engine;
     engine.module_ = open_fmod();
     if (!engine.module_) {
+#ifdef __APPLE__
+        AppleAudioDevice device;
+        std::string apple_error;
+        if (apple_audio_start(device, apple_error)) {
+            engine.apple_device_ = device.impl;
+            engine.last_error_.clear();
+            engine.apply_master();
+            return engine;
+        }
+        engine.last_error_ = apple_error.empty() ? "Core Audio output failed" : apple_error;
+        return engine;
+#else
         engine.last_error_ = "FMOD runtime library was not found. Install the official FMOD Engine SDK and place fmod.dll next to Studworks.exe.";
         return engine;
+#endif
     }
     if (!bind_api(engine.module_)) {
         engine.last_error_ = "FMOD runtime is missing required Core API entry points";
@@ -177,11 +194,21 @@ AudioEngine& AudioEngine::operator=(AudioEngine&& other) noexcept {
     other.system_ = nullptr;
     other.music_ = nullptr;
     other.music_channel_ = nullptr;
+    apple_device_ = other.apple_device_;
+    other.apple_device_ = nullptr;
     return *this;
 }
 
 void AudioEngine::shutdown() {
     stop_music();
+#ifdef __APPLE__
+    if (apple_device_) {
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        apple_audio_stop(device);
+        apple_device_ = nullptr;
+    }
+#endif
     if (system_ && g_api.sound_release) {
         for (void*& sound : sounds_) {
             if (sound) {
@@ -225,6 +252,14 @@ void AudioEngine::set_muted(bool muted) {
 }
 
 void AudioEngine::apply_master() {
+#ifdef __APPLE__
+    if (apple_device_) {
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        apple_audio_set_master(device, muted_ ? 0.0f : volumes_.master);
+        return;
+    }
+#endif
     if (!system_ || !g_api.get_master || !g_api.set_volume) {
         return;
     }
@@ -308,9 +343,26 @@ bool AudioEngine::play(SoundId sound) {
     if (gain <= 0.0f) {
         return false;
     }
-    if (!system_) {
+    if (!system_ && !apple_device_) {
         return true;
     }
+#ifdef __APPLE__
+    if (apple_device_) {
+        float freq = 520.0f;
+        float duration = 0.12f;
+        if (sound == SoundId::Footstep) {
+            freq = 180.0f;
+            duration = 0.06f;
+        } else if (sound == SoundId::UiClick) {
+            freq = 880.0f;
+            duration = 0.04f;
+        }
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        apple_audio_play_pcm(device, sine_wav(freq, duration, 22050, 1.0f), gain);
+        return true;
+    }
+#endif
     const int index = sound == SoundId::Jump ? 0 : (sound == SoundId::Footstep ? 1 : 2);
     if (!sounds_[index]) {
         load_generated(sound);
@@ -323,6 +375,13 @@ bool AudioEngine::play(SoundId sound) {
 }
 
 bool AudioEngine::play_music() {
+#ifdef __APPLE__
+    if (apple_device_) {
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        return apple_audio_play_music(device, sine_wav(196.0f, 1.5f, 22050, volumes_.music), volumes_.music);
+    }
+#endif
     if (!system_ || !g_api.create_stream) {
         return false;
     }
@@ -343,6 +402,14 @@ bool AudioEngine::play_music() {
 }
 
 void AudioEngine::stop_music() {
+#ifdef __APPLE__
+    if (apple_device_) {
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        apple_audio_stop_music(device);
+        return;
+    }
+#endif
     if (music_channel_ && g_api.channel_stop) {
         g_api.channel_stop(music_channel_);
     }
@@ -350,6 +417,14 @@ void AudioEngine::stop_music() {
 }
 
 void AudioEngine::update() {
+#ifdef __APPLE__
+    if (apple_device_) {
+        AppleAudioDevice device;
+        device.impl = apple_device_;
+        apple_audio_update(device);
+        return;
+    }
+#endif
     if (system_ && g_api.update) {
         g_api.update(system_);
     }

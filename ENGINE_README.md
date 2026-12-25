@@ -30,11 +30,11 @@ cmake --build build-ios-sim --config Release --target Studworks
 
 ```bash
 ./build/Studworks
-STUDWORKS_JOIN_TOKEN=... ./build/StudworksServer 0.0.0.0:7777
-STUDWORKS_JOIN_TOKEN=... ./build/Studworks --join 127.0.0.1:7777 Player
+STUDWORKS_JOIN_TOKEN=... STUDWORKS_TLS_CERT_PEM=server-cert.pem STUDWORKS_TLS_KEY_PEM=server-key.pem ./build/StudworksServer 0.0.0.0:7777
+STUDWORKS_JOIN_TOKEN=... STUDWORKS_TLS_CA_PEM=server-cert.pem STUDWORKS_TLS_SERVER_NAME=localhost ./build/Studworks --join 127.0.0.1:7777 Player
 ```
 
-The C++ server currently authenticates joins with `STUDWORKS_JOIN_TOKEN`. See [SECURITY.md](SECURITY.md) for the current access gate and the retired Rust QUIC notes.
+The C++ server authenticates joins with `STUDWORKS_JOIN_TOKEN` over TLS. See [SECURITY.md](SECURITY.md) for certificate setup.
 
 See [README.md](README.md) for architecture, dependencies, and the completion checklist.
 

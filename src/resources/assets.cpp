@@ -7,6 +7,7 @@
 #define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #include "../../external/stb/stb_image.h"
+#include <webp/decode.h>
 
 #include <algorithm>
 #include <cctype>
@@ -293,8 +294,26 @@ bool import_image_bytes(const std::vector<std::uint8_t>& data, ImageAsset& image
     } else if (data.size() > 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
                data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P') {
         image.format = ImageFormat::WebP;
-        error.message = "WebP decode is not available in this build";
-        return false;
+        int width = 0;
+        int height = 0;
+        if (!WebPGetInfo(data.data(), data.size(), &width, &height) || width <= 0 || height <= 0) {
+            error.message = "image payload is invalid";
+            return false;
+        }
+        if (static_cast<std::uint32_t>(width) > kMaxTextureEdge || static_cast<std::uint32_t>(height) > kMaxTextureEdge) {
+            error.message = "texture exceeds the size budget";
+            return false;
+        }
+        unsigned char* pixels = WebPDecodeRGBA(data.data(), data.size(), &width, &height);
+        if (!pixels) {
+            error.message = "image payload is invalid";
+            return false;
+        }
+        image.width = static_cast<std::uint32_t>(width);
+        image.height = static_cast<std::uint32_t>(height);
+        image.rgba.assign(pixels, pixels + static_cast<std::size_t>(width * height * 4));
+        WebPFree(pixels);
+        return true;
     } else {
         error.message = "image must be PNG, JPEG, or WebP";
         return false;
