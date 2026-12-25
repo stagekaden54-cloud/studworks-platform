@@ -46,7 +46,6 @@ set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
 FetchContent_Declare(mbedtls
     URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
     URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
-    DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(mbedtls)
 
@@ -62,7 +61,6 @@ set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(libwebp
     URL https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.0.tar.gz
     URL_HASH SHA256=93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136
-    DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(libwebp)
 
@@ -73,7 +71,6 @@ set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(luau
     URL https://github.com/luau-lang/luau/archive/refs/tags/0.751.tar.gz
     URL_HASH SHA256=d3646b335c301c2a178ebf4569d4e850941a98ae0a48c53e23d60ce002302112
-    DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 FetchContent_MakeAvailable(luau)
 

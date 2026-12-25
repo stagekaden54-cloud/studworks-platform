@@ -47,6 +47,7 @@ private:
 
     int listener_ = -1;
     int bound_port_ = 0;
+    std::string bind_address_ = "127.0.0.1";
     std::atomic<bool> running_{false};
     std::thread acceptor_;
     std::thread ticker_;

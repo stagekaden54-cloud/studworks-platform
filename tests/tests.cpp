@@ -250,6 +250,13 @@ int main() {
     ScriptRuntime limited;
     expect(limited.create(tight, script_error), "luau limited runtime");
     expect(!limited.execute("loop", "while true do end", output, script_error), "luau runaway loop stopped");
+    RuntimeConfig chatty;
+    chatty.max_memory_bytes = 256 * 1024;
+    chatty.max_interrupts_per_execution = 100000;
+    ScriptRuntime noisy;
+    expect(noisy.create(chatty, script_error), "luau output-capped runtime");
+    expect(!noisy.execute("spam", "local s = string.rep('x', 256)\nfor i = 1, 2000 do print(s) end", output, script_error),
+           "luau print output is capped");
 
     const auto temp = std::filesystem::temp_directory_path();
     const std::string cert_path = (temp / "studworks-test-cert.pem").string();

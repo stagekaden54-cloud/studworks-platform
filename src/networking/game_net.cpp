@@ -217,15 +217,15 @@ void GameClient::close() {
         ClientMessage leave;
         leave.kind = ClientMessage::Kind::Leave;
         send(leave);
-        if (tls_) {
-            tls_->close();
-        }
         close_socket(static_cast<socket_t>(socket_));
         socket_ = -1;
-        tls_.reset();
     }
     if (reader_.joinable()) {
         reader_.join();
+    }
+    if (tls_) {
+        tls_->close();
+        tls_.reset();
     }
     connected_ = false;
 }
@@ -291,6 +291,7 @@ bool GameServer::start(const std::string& bind, int port, std::string& error) {
         bound_port_ = port;
     }
     listener_ = static_cast<int>(listener);
+    bind_address_ = (bind == "0.0.0.0") ? "127.0.0.1" : bind;
     running_ = true;
     acceptor_ = std::thread([this, identity, token] {
         auto state = std::make_shared<ServerState>();
@@ -433,6 +434,22 @@ bool GameServer::start(const std::string& bind, int port, std::string& error) {
 void GameServer::stop() {
     running_ = false;
     if (listener_ >= 0) {
+#ifdef _WIN32
+        shutdown(static_cast<socket_t>(listener_), SD_BOTH);
+#else
+        shutdown(static_cast<socket_t>(listener_), SHUT_RDWR);
+#endif
+        if (bound_port_ > 0) {
+            socket_t wake = socket(AF_INET, SOCK_STREAM, 0);
+            if (wake != kInvalid) {
+                sockaddr_in addr{};
+                addr.sin_family = AF_INET;
+                addr.sin_port = htons(static_cast<std::uint16_t>(bound_port_));
+                inet_pton(AF_INET, bind_address_.c_str(), &addr.sin_addr);
+                connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+                close_socket(wake);
+            }
+        }
         close_socket(static_cast<socket_t>(listener_));
         listener_ = -1;
     }

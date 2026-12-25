@@ -379,7 +379,7 @@ bool AudioEngine::play_music() {
     if (apple_device_) {
         AppleAudioDevice device;
         device.impl = apple_device_;
-        return apple_audio_play_music(device, sine_wav(196.0f, 1.5f, 22050, volumes_.music), volumes_.music);
+        return apple_audio_play_music(device, sine_wav(196.0f, 1.5f, 22050, volumes_.music), 1.0f);
     }
 #endif
     if (!system_ || !g_api.create_stream) {

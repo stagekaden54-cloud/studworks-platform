@@ -104,6 +104,14 @@ int capture_print(lua_State* L) {
         lua_pop(L, 1);
     }
     if (impl) {
+        std::size_t used = 0;
+        for (const std::string& existing : impl->logs) {
+            used += existing.size();
+        }
+        const std::size_t budget = impl->config.max_memory_bytes / 4;
+        if (used + line.size() > budget) {
+            luaL_error(L, "script output limit exceeded");
+        }
         impl->logs.push_back(line);
     }
     return 0;
@@ -455,11 +463,13 @@ bool ScriptRuntime::execute(const std::string& chunk_name, const std::string& so
     if (load_status != 0) {
         error.message = lua_tostring(impl_->lua, -1) ? lua_tostring(impl_->lua, -1) : "script load failed";
         lua_pop(impl_->lua, 1);
+        impl_->logs.clear();
         return false;
     }
     if (lua_pcall(impl_->lua, 0, 0, 0) != 0) {
         error.message = lua_tostring(impl_->lua, -1) ? lua_tostring(impl_->lua, -1) : "script execution failed";
         lua_pop(impl_->lua, 1);
+        impl_->logs.clear();
         return false;
     }
     output.logs = impl_->logs;
