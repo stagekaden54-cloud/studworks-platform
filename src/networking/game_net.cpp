@@ -3,6 +3,7 @@
 #include "studworks/scripting.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -39,6 +40,11 @@ bool sockets_ready() {
     }
     return ready;
 #else
+    static bool ready = false;
+    if (!ready) {
+        std::signal(SIGPIPE, SIG_IGN);
+        ready = true;
+    }
     return true;
 #endif
 }
@@ -162,6 +168,9 @@ void GameClient::reader_loop() {
     char buffer[2048];
     while (!stop_) {
         const int n = tls_ ? tls_->recv(buffer, sizeof(buffer)) : -1;
+        if (n == TlsSession::kRecvTimeout) {
+            continue;
+        }
         if (n <= 0) {
             std::lock_guard<std::mutex> lock(mutex_);
             status_ = "Server closed the connection";
@@ -340,6 +349,9 @@ bool GameServer::start(const std::string& bind, int port, std::string& error) {
                 char chunk[2048];
                 while (true) {
                     const int n = tls->recv(chunk, sizeof(chunk));
+                    if (n == TlsSession::kRecvTimeout) {
+                        continue;
+                    }
                     if (n <= 0) {
                         break;
                     }

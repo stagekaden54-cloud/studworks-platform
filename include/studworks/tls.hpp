@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace studworks {
@@ -31,6 +32,8 @@ public:
     int recv(char* buffer, int length);
     void close();
     bool active() const { return active_; }
+
+    static constexpr int kRecvTimeout = -2;
 
 private:
     struct Impl;

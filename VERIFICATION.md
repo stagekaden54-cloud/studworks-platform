@@ -3,7 +3,7 @@
 ## Implemented and tested
 
 - CMake Release build on macOS produced `build/Studworks` and `build/StudworksServer`.
-- `studworks_tests` passed, including WebP decode, Luau sandbox limits, and a TLS game-server join.
+- `studworks_tests` passed, including WebP decode, Luau sandbox limits, and a TLS game-server join. TLS reads and writes are serialized so the client reader thread cannot race the session send path.
 - `Studworks --headless` completed a local session join, character request, input, and tick.
 - `Studworks --studio-headless` listed the Starter Place.
 - The macOS windowed client started and remained running with an SDL2 OpenGL context.

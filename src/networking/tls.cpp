@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <vector>
 
@@ -21,6 +22,9 @@
 #include <winsock2.h>
 using socket_t = SOCKET;
 #else
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 using socket_t = int;
 #endif
@@ -50,9 +54,22 @@ int bio_send(void* ctx, const unsigned char* buf, size_t len) {
 #ifdef _WIN32
     const int n = send(sock, reinterpret_cast<const char*>(buf), static_cast<int>(len), 0);
 #else
+#ifdef MSG_NOSIGNAL
+    const ssize_t n = send(sock, buf, len, MSG_NOSIGNAL);
+#else
     const ssize_t n = send(sock, buf, len, 0);
 #endif
+#endif
     if (n < 0) {
+#ifdef _WIN32
+        if (WSAGetLastError() == WSAEWOULDBLOCK) {
+            return MBEDTLS_ERR_SSL_WANT_WRITE;
+        }
+#else
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return MBEDTLS_ERR_SSL_WANT_WRITE;
+        }
+#endif
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
     return static_cast<int>(n);
@@ -69,9 +86,49 @@ int bio_recv(void* ctx, unsigned char* buf, size_t len) {
         return MBEDTLS_ERR_SSL_CONN_EOF;
     }
     if (n < 0) {
+#ifdef _WIN32
+        const int err = WSAGetLastError();
+        if (err == WSAETIMEDOUT || err == WSAEWOULDBLOCK) {
+            return MBEDTLS_ERR_SSL_WANT_READ;
+        }
+#else
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT) {
+            return MBEDTLS_ERR_SSL_WANT_READ;
+        }
+#endif
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
     return static_cast<int>(n);
+}
+
+void set_nonblocking(socket_t sock) {
+#ifdef _WIN32
+    u_long enabled = 1;
+    ioctlsocket(sock, FIONBIO, &enabled);
+#else
+    const int flags = fcntl(sock, F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    }
+#endif
+}
+
+bool wait_socket(socket_t sock, bool writable, int timeout_ms) {
+#ifdef _WIN32
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(sock, &fds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    const int rc = select(0, writable ? nullptr : &fds, writable ? &fds : nullptr, nullptr, &tv);
+    return rc > 0;
+#else
+    pollfd pfd{};
+    pfd.fd = sock;
+    pfd.events = writable ? POLLOUT : POLLIN;
+    return poll(&pfd, 1, timeout_ms) > 0;
+#endif
 }
 
 bool seed_rng(mbedtls_entropy_context& entropy, mbedtls_ctr_drbg_context& ctr, std::string& error) {
@@ -102,6 +159,7 @@ struct TlsSession::Impl {
     mbedtls_pk_context key;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr;
+    std::mutex mutex;
     bool ready = false;
 
     Impl() {
@@ -191,6 +249,7 @@ bool TlsSession::handshake_server(int socket, const TlsIdentity& identity, std::
     }
     impl_->ready = true;
     active_ = true;
+    set_nonblocking(impl_->socket);
     return true;
 }
 
@@ -243,18 +302,27 @@ bool TlsSession::handshake_client(int socket, const TlsClientTrust& trust, std::
     }
     impl_->ready = true;
     active_ = true;
+    set_nonblocking(impl_->socket);
     return true;
 }
 
 bool TlsSession::send_all(const std::string& bytes) {
-    if (!active_ || !impl_ || !impl_->ready) {
+    if (!impl_) {
         return false;
     }
     std::size_t sent = 0;
     while (sent < bytes.size()) {
-        const int n = mbedtls_ssl_write(&impl_->ssl, reinterpret_cast<const unsigned char*>(bytes.data() + sent),
-                                        bytes.size() - sent);
-        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        int n = 0;
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            if (!active_ || !impl_->ready) {
+                return false;
+            }
+            n = mbedtls_ssl_write(&impl_->ssl, reinterpret_cast<const unsigned char*>(bytes.data() + sent),
+                                  bytes.size() - sent);
+        }
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE || n == MBEDTLS_ERR_SSL_TIMEOUT) {
+            wait_socket(impl_->socket, n != MBEDTLS_ERR_SSL_WANT_READ, 50);
             continue;
         }
         if (n <= 0) {
@@ -266,12 +334,29 @@ bool TlsSession::send_all(const std::string& bytes) {
 }
 
 int TlsSession::recv(char* buffer, int length) {
-    if (!active_ || !impl_ || !impl_->ready) {
+    if (!impl_) {
         return -1;
     }
     while (true) {
-        const int n = mbedtls_ssl_read(&impl_->ssl, reinterpret_cast<unsigned char*>(buffer), static_cast<std::size_t>(length));
-        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        int n = 0;
+        socket_t sock;
+#ifdef _WIN32
+        sock = INVALID_SOCKET;
+#else
+        sock = -1;
+#endif
+        {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            if (!active_ || !impl_->ready) {
+                return -1;
+            }
+            n = mbedtls_ssl_read(&impl_->ssl, reinterpret_cast<unsigned char*>(buffer), static_cast<std::size_t>(length));
+            sock = impl_->socket;
+        }
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE || n == MBEDTLS_ERR_SSL_TIMEOUT) {
+            if (!wait_socket(sock, n == MBEDTLS_ERR_SSL_WANT_WRITE, 50)) {
+                return kRecvTimeout;
+            }
             continue;
         }
         if (n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
@@ -282,7 +367,12 @@ int TlsSession::recv(char* buffer, int length) {
 }
 
 void TlsSession::close() {
-    if (impl_ && impl_->ready) {
+    if (!impl_) {
+        active_ = false;
+        return;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->ready) {
         mbedtls_ssl_close_notify(&impl_->ssl);
         impl_->ready = false;
     }
